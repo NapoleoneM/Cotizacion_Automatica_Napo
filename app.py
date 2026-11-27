@@ -490,11 +490,13 @@ def api_tabla():
 
 # --- Reorganización de la tabla (mismo criterio que el escritorio) ---
 GAP_BLOQUE, GAP_BANDA, MARGEN = 26, 30, 8
+FILA_BANDA_INFERIOR = 27   # fila 28 de la hoja: titulos de Joyerias, Mayoristas...
 
 
 def _componer_bloques(tabla):
-    """Omite 'Centro Comercial', pone DÓLAR junto a CLIENTE y agrupa
-    Joyerías/Mayoristas/Neoros abajo. Devuelve bloques ya posicionados."""
+    """Omite 'Centro Comercial', pone DÓLAR junto a CLIENTE y agrupa abajo las
+    tablas de la banda inferior (Joyerías, Mayoristas, Mayoristas USA...) y
+    Neoros. Devuelve bloques ya posicionados."""
     col_px, row_px, celdas = tabla["col_px"], tabla["row_px"], tabla["celdas"]
 
     def bloque(c0, c1, r0, r1):
@@ -522,17 +524,38 @@ def _componer_bloques(tabla):
 
     cliente = bloque(1, 9, 0, 25)
     dolar = bloque(19, 27, 0, 25)
-    joyer = bloque(6, 9, 27, fin_bloque(6, 9, 27))
-    mayor = bloque(15, 18, 27, fin_bloque(15, 18, 27))
     neoros = bloque(29, 34, 1, 9)
+
+    # Banda de abajo: un bloque por cada TITULO COMBINADO de su primera fila
+    # ("JOYERÍAS - v28.10.26", "MAYORISTAS - v.28.10.26", "MAYORISTAS USA -
+    # v.23.11.26"...). El ancho es el de la celda combinada del titulo y el alto
+    # llega hasta la ultima fila con texto. Asi una tabla nueva en esa banda se
+    # ve sola, sin tocar codigo: antes los bloques eran fijos y MAYORISTAS USA,
+    # agregada el 24/11/2026, no aparecia. Se exige que el titulo combine al
+    # menos 2 columnas para que una celda suelta no arme un bloque.
+    titulos = sorted((c for c in celdas
+                      if c["r"] == FILA_BANDA_INFERIOR and c["texto"].strip() and c.get("cs", 1) >= 2),
+                     key=lambda c: c["c"])
+    abajo = [bloque(t["c"], t["c"] + t["cs"], FILA_BANDA_INFERIOR,
+                    fin_bloque(t["c"], t["c"] + t["cs"], FILA_BANDA_INFERIOR))
+             for t in titulos]
+    if not abajo:
+        # La hoja cambio y no hay titulos en esa fila: los bloques de siempre,
+        # para no dejar la tabla sin la parte de abajo.
+        log.warning("tabla: no hay titulos combinados en la fila %d; se usan los bloques fijos",
+                    FILA_BANDA_INFERIOR + 1)
+        abajo = [bloque(6, 9, 27, fin_bloque(6, 9, 27)),
+                 bloque(15, 18, 27, fin_bloque(15, 18, 27))]
 
     cliente["x0"] = MARGEN; cliente["y0"] = MARGEN
     dolar["x0"] = cliente["x0"] + cliente["w"] + GAP_BLOQUE; dolar["y0"] = MARGEN
     y_inf = MARGEN + max(cliente["h"], dolar["h"]) + GAP_BANDA
-    for b, prev in ((joyer, None), (mayor, joyer), (neoros, mayor)):
+    prev = None
+    for b in abajo + [neoros]:
         b["y0"] = y_inf
         b["x0"] = MARGEN if prev is None else prev["x0"] + prev["w"] + GAP_BLOQUE
-    return [cliente, dolar, joyer, mayor, neoros]
+        prev = b
+    return [cliente, dolar] + abajo + [neoros]
 
 
 # =======================================================
