@@ -18,7 +18,7 @@ from .almacen import Guardada
 from .dominio.dinero import escribir_dinero
 from .dominio.fechas import nombre_pestana
 from .dominio.modelos import CAMPOS, CAMPOS_DINERO, ROTULOS
-from .dominio.totales import sumar
+from .dominio.totales import Totales, sumar_por_moneda
 
 TIPO = "application/vnd.oasis.opendocument.spreadsheet"
 _PREFIJOS = {"office": "office", "table": "table", "text": "text", "style": "style", "number": "datastyle", "fo": "xsl-fo-compatible"}
@@ -72,15 +72,21 @@ def _hoja(nombre: str, columnas: Sequence[str], ordenes: Iterable[Guardada]) -> 
     rotulos = {**ROTULOS, "estado": "Estado", "revisado_por": "Revisado por", "revisado_el": "Revisado el", "asesor": "Asesor"}
     titulo = "".join(_celda(rotulos[c], estilo="cT") for c in columnas)
     filas = "".join(f"<table:table-row>{''.join(_celda(_valor(g, c)) for c in columnas)}</table:table-row>" for g in ordenes)
-    filas += _total(columnas, ordenes) if ordenes else ""
+    filas += _totales(columnas, ordenes) if ordenes else ""
     anchos = "".join(f'<table:table-column table:style-name="a{i}"/>' for i in range(len(columnas)))
     return f"<table:table table:name={quoteattr(nombre)}>{anchos}<table:table-row>{titulo}</table:table-row>{filas}</table:table>"
 
 
-def _total(columnas: Sequence[str], ordenes: Sequence[Guardada]) -> str:
-    """La última fila de la pestaña. Son valores y no fórmulas: el libro es una copia de lo que hay en la hoja."""
-    t = sumar(g.fila for g in ordenes)
-    dice = {"fecha": "Total del día", "numero": f"{t.ordenes} {'orden' if t.ordenes == 1 else 'órdenes'}", **t.valores}
+def _totales(columnas: Sequence[str], ordenes: Sequence[Guardada]) -> str:
+    """Las últimas filas de la pestaña. Son valores y no fórmulas: el libro es una copia de lo que hay en la hoja."""
+    pesos, dolares = sumar_por_moneda(g.fila for g in ordenes)
+    if not dolares.ordenes:
+        return _total(columnas, "Total del día", pesos)
+    return (_total(columnas, "Total en pesos", pesos) if pesos.ordenes else "") + _total(columnas, "Total en dólares", dolares)
+
+
+def _total(columnas: Sequence[str], titulo: str, t: Totales) -> str:
+    dice = {"fecha": titulo, "numero": f"{t.ordenes} {'orden' if t.ordenes == 1 else 'órdenes'}", **t.valores}
     if t.incompletas:
         dice["cliente"] = f"Faltan valores en {t.incompletas}"
     celdas = (_celda(dice.get(c), estilo="cS" if c in CAMPOS_DINERO else "cT") for c in columnas)

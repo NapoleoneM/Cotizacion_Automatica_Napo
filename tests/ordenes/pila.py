@@ -26,6 +26,13 @@ def hay_lector() -> bool:
     return (MODELOS / "PP-OCRv6_rec_small.mnn").is_file()
 
 
+COTIZACIONES = [
+    ("/api/retail", {"joyas": [{"nombre": "Cadena", "valor_unitario": "1850000"}], "aplicar_envio": True}),
+    ("/api/mayorista", {"joyas": [{"nombre": "Pulso", "peso": "12,5", "tipo": "Nacional", "subtipo": "Corriente"}]}),
+    ("/api/precio-tienda", {"peso": "2,5", "calidad": "Nacional Corriente"}),
+]
+
+
 class Pila:
     def __init__(self, carpeta: Path, *, rastrear: bool = False, espera_lectura: int | None = None) -> None:
         self.carpeta, self.rastrear, self._espera = carpeta, rastrear, espera_lectura

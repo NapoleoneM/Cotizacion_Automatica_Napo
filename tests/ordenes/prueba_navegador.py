@@ -171,7 +171,7 @@ def prueba_el_total_del_dia_cambia_al_corregir_y_al_quitar(abrir, tmp_path):
     g.get_by_role("button", name="Todas 3").click()
     celda = g.locator(".o-hoja tbody tr").first.locator("[data-campo=neto]")
     antes = numero(celda.inner_text())
-    for escrito, queda in (("1000", 1000), ("", 0)):
+    for escrito, queda in (("1500000", 1500000), ("", 0)):
         celda.click()
         g.keyboard.press("Control+A")
         g.keyboard.type(escrito) if escrito else g.keyboard.press("Delete")
@@ -219,6 +219,181 @@ def prueba_seguir_escribiendo_mientras_se_guarda_no_pierde_nada(abrir, tmp_path)
     assert [numero(x) for x in hoja(g)[0][4:6]] == [777000, 123456]
 
 
+def traer(g, archivo):
+    g.set_input_files("#o-archivo", str(archivo))
+    g.wait_for_selector(".o-foto")
+
+
+def escribir(g, texto, **como):
+    g.keyboard.press("Control+A")
+    g.keyboard.type(texto, **como)
+
+
+def prueba_corregir_rapido_en_la_tarjeta_no_mezcla_ni_pierde_letras(abrir, tmp_path):
+    """Con la red lenta, la respuesta de un dato llega mientras se escribe el siguiente."""
+    g = abrir("Vilma")
+    elegir_dia(g, 7, "diciembre")
+    traer(g, captura(tmp_path, 2, 390)[0])
+    demoras = iter((700, 50, 400, 50, 300))
+
+    def demorar(ruta):
+        g.wait_for_timeout(next(demoras, 100))
+        ruta.continue_()
+
+    g.route("**/validar", demorar)
+    caja = {c: g.locator(f".o-leida.activa input[data-campo={c}]") for c in ("cliente", "bruto", "descuento", "subtotal")}
+    caja["cliente"].click()
+    escribir(g, "Pedro Páramo Rulfo")
+    g.keyboard.press("Tab")
+    escribir(g, "1500000", delay=120)
+    g.keyboard.press("Tab")
+    escribir(g, "150000", delay=120)
+    expect(caja["cliente"]).to_have_value("Pedro Páramo Rulfo")
+    caja["subtotal"].click()
+    escribir(g, "1350000")
+    pasar(g)  # sin salir del último cuadro: también va
+    fila = next(f for f in hoja(g) if f[3] == "Pedro Páramo Rulfo")
+    assert [numero(x) for x in fila[4:7]] == [1500000, 150000, 1350000] and len(hoja(g)) == 2
+
+
+def prueba_un_valor_que_no_sirve_no_arrastra_al_siguiente(abrir, tmp_path):
+    g = abrir("Wendy")
+    elegir_dia(g, 8, "diciembre")
+    traer(g, captura(tmp_path, 1, 391)[0])
+    g.route("**/validar", lambda r: (g.wait_for_timeout(300), r.continue_()))
+    cliente, bruto = (g.locator(f".o-leida.activa input[data-campo={c}]") for c in ("cliente", "bruto"))
+    era = bruto.input_value()
+    bruto.click()
+    escribir(g, "doce mil")
+    cliente.click()
+    escribir(g, "Este Sí Queda")
+    g.keyboard.press("Tab")
+    expect(g.locator(".o-aviso")).to_contain_text("Total bruto: Escribe un valor positivo")
+    expect(bruto).to_have_value(era)
+    expect(cliente).to_have_value("Este Sí Queda")
+    bruto.click()
+    escribir(g, "otra vez mal")
+    g.get_by_role("button", name="Pasar 1 a la hoja").click()
+    g.wait_for_timeout(900)
+    assert g.locator(".o-foto").count() == 1 and not hoja(g)  # no pasa con algo mal escrito
+    pasar(g)
+    assert hoja(g)[0][3] == "Este Sí Queda"
+
+
+def prueba_dos_cambios_seguidos_en_la_misma_orden_no_chocan(abrir, tmp_path):
+    g = abrir("Ximena")
+    elegir_dia(g, 9, "diciembre")
+    traer(g, captura(tmp_path, 1, 392)[0])
+    pasar(g)
+    g.route("**/editar", lambda r: (g.wait_for_timeout(400), r.continue_()))
+    g.route("**/estado", lambda r: (g.wait_for_timeout(200), r.continue_()))
+    celda = {c: g.locator(f".o-hoja tbody tr [data-campo={c}]") for c in ("bruto", "descuento", "subtotal", "neto")}
+    for campo, valor in (("bruto", "900000"), ("descuento", "100000"), ("subtotal", "800000"), ("neto", "800000")):
+        celda[campo].click()
+        escribir(g, valor)
+    g.keyboard.press("Enter")
+    g.locator(".o-estado").click()
+    g.get_by_role("button", name="Sí, está bien").click()  # la fecha de la captura es de otro día
+    expect(g.locator(".o-estado.si")).to_have_count(1)
+    assert "Alguien cambió" not in g.locator(".o-aviso").inner_text()
+    assert [numero(x) for x in hoja(g)[0][4:8]] == [900000, 100000, 800000, 800000]
+
+
+def prueba_si_otra_persona_cambio_el_mismo_dato_no_se_le_pisa(abrir, pila, tmp_path):
+    g = abrir("Yolanda")
+    elegir_dia(g, 10, "diciembre")
+    traer(g, captura(tmp_path, 1, 393)[0])
+    pasar(g)
+    jefa = pila.cliente("Rebeca")
+    orden = next(o for o in jefa.get("/api/ordenes/hoja/2026-12-10").json()["ordenes"] if o["asesor"] == "Yolanda")
+    celda = g.locator(".o-hoja tbody tr [data-campo=cliente]")
+    celda.click()
+    escribir(g, "Lo Mío")
+    cambio = {"version": orden["version"], "campo": "cliente", "valor": "Lo De La Jefa"}
+    assert jefa.post(f"/api/ordenes/{orden['id']}/editar", json=cambio).status_code == 200
+    g.keyboard.press("Enter")
+    expect(g.locator(".o-aviso")).to_contain_text("Alguien cambió esta orden")
+    expect(celda).to_have_text("Lo De La Jefa")
+
+
+def prueba_sin_red_el_dia_y_sus_ordenes_no_se_separan(abrir, tmp_path):
+    g = abrir("Zoraida")
+    elegir_dia(g, 11, "diciembre")
+    traer(g, captura(tmp_path, 1, 394)[0])
+    pasar(g)
+    antes = hoja(g)
+    g.route("**/hoja/2026-12-12", lambda r: r.fulfill(status=503, json={"error": "Sin servicio"}))
+    g.locator(".o-cab .o-campo", has_text="Día").locator("select").select_option(label="12")
+    expect(g.locator(".o-aviso")).to_contain_text("Sin servicio")
+    expect(g.locator(".o-arriba h2")).to_have_text("11 de diciembre de 2026")
+    assert hoja(g) == antes and g.locator(".o-cab .o-campo", has_text="Día").locator("select").input_value() == "11"
+
+
+def prueba_con_la_pagina_abierta_se_pasa_al_dia_nuevo(abrir):
+    g = abrir("Amalia")
+    expect(g.locator(".o-arriba h2")).to_have_text("15 de diciembre de 2026")
+
+    def manana(ruta):
+        if ruta.request.url.endswith("/hoja/2026-12-16"):
+            ruta.fulfill(json={"hoy": "2026-12-16", "dia": "2026-12-16", "ordenes": [], "dias": []})
+        else:
+            r = ruta.fetch()
+            ruta.fulfill(response=r, json={**r.json(), "hoy": "2026-12-16"})
+
+    g.route(re.compile(r"/api/ordenes/(sesion|hoja/.*)$"), manana)
+    g.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(g.locator(".o-arriba h2")).to_have_text("16 de diciembre de 2026")
+    elegir_dia(g, 14, "diciembre")  # quien está mirando otro día se queda donde está
+    g.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    g.wait_for_timeout(500)
+    expect(g.locator(".o-arriba h2")).to_have_text("14 de diciembre de 2026")
+
+
+def prueba_dolares_y_pesos_se_suman_aparte(abrir, tmp_path):
+    g = abrir("Berta")
+    elegir_dia(g, 13, "diciembre")
+    traer(g, captura(tmp_path, 2, 395)[0])
+    pasar(g)
+    expect(g.locator(".o-total")).to_have_count(1)
+    neto = g.locator(".o-hoja tbody tr").first.locator("[data-campo=neto]")
+    neto.click()
+    escribir(g, "573,45")
+    g.keyboard.press("Enter")
+    expect(g.locator(".o-total")).to_have_count(2)
+    pesos, dolares = g.locator(".o-total").all()
+    expect(pesos).to_contain_text("Total en pesos1 orden")
+    expect(dolares).to_contain_text("Total en dólares1 orden")
+    assert numero(dolares.locator(".o-num").last.inner_text()) == 573.45
+    assert numero(pesos.locator(".o-num").last.inner_text()) == numero(hoja(g)[1][7])
+
+
+def prueba_las_pestanas_de_los_dias_y_el_marco_sobre_la_captura(abrir, tmp_path):
+    g = abrir("Carlota")
+    for dia, semilla in ((1, 396), (2, 397)):
+        elegir_dia(g, dia, "diciembre")
+        archivo, ordenes = captura(tmp_path, 3, semilla)
+        traer(g, archivo)
+        for i in range(3):  # el marco cae sobre la orden que se está mirando
+            if i:
+                g.locator(".o-leida").nth(i).click()
+            g.wait_for_timeout(350)
+            marco, foto = g.locator(".o-foto i").bounding_box(), g.locator(".o-foto").bounding_box()
+            alto = g.locator(".o-foto img").evaluate("x => x.getBoundingClientRect().height / x.naturalHeight")
+            arriba = g.locator(".o-foto img").bounding_box()["y"]
+            esta = g.locator(".o-leida.activa input[data-campo=numero]").input_value()
+            assert esta == ordenes[i]["numero"]
+            centro = (marco["y"] + marco["height"] / 2 - arriba) / alto  # en píxeles de la captura
+            total = g.locator(".o-foto img").evaluate("x => x.naturalHeight")
+            assert i * total / 3 - 25 < centro < (i + 1) * total / 3 + 25, (i, centro, total)
+            assert foto["y"] - 1 <= marco["y"] and marco["y"] + marco["height"] <= foto["y"] + foto["height"] + 1
+        pasar(g)
+    dias = g.locator(".o-dias button")
+    assert dias.all_inner_texts()[:2] == ["1", "2"] and "pendiente" in dias.first.get_attribute("class")
+    assert dias.first.get_attribute("title") == "1 de diciembre de 2026: 3 órdenes, 3 pendientes"
+    dias.first.click()
+    expect(g.locator(".o-arriba h2")).to_have_text("1 de diciembre de 2026")
+
+
 def prueba_los_tres_caminos_leen_lo_mismo(abrir, tmp_path):
     g = abrir("Irma")
     archivo, _ = captura(tmp_path, 2, 300)
@@ -229,7 +404,9 @@ def prueba_los_tres_caminos_leen_lo_mismo(abrir, tmp_path):
         else:
             g.evaluate(TRAER, [como, b64encode(archivo.read_bytes()).decode()])
         g.wait_for_selector(".o-foto")
-        vistos.append(g.locator(".o-leida").all_inner_texts())
+        abierta = g.locator(".o-leida.activa input").evaluate_all("xs => xs.map(x => x.value)")
+        assert len(abierta) == 8 and all(abierta)
+        vistos.append([*g.locator(".o-leida:not(.activa)").all_inner_texts(), abierta])
         g.get_by_role("button", name="Descartar").click()
     assert vistos[0] == vistos[1] == vistos[2] and len(vistos[0]) == 2
 
@@ -300,7 +477,7 @@ def prueba_la_fila_muestra_el_puesto_y_se_puede_cancelar(abrir, pila, tmp_path):
         g.wait_for_timeout(700)
         g.set_input_files("#o-archivo", str(captura(tmp_path, 1, 341)[0]))
         expect(g.locator(".o-bandeja h2")).to_contain_text("antes que la tuya")
-        expect(g.locator(".o-bandeja .o-sub")).to_contain_text("Falta más o menos")
+        expect(g.locator(".o-bandeja .o-sub")).to_contain_text("Faltan más o menos")
         g.get_by_role("button", name="Cancelar").click()
         expect(g.locator(".o-bandeja h2")).to_have_text("Trae la captura de EFFI")
         g.set_input_files("#o-archivo", str(captura(tmp_path, 1, 342)[0]))  # y puede traer otra enseguida

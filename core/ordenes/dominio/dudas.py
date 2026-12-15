@@ -12,6 +12,7 @@ from .modelos import CAMPOS, ROTULOS, Alerta
 # Con {campo}, la duda es de un dato; sin él, de toda la fila.
 DUDAS: dict[str, str] = {
     "cortado": "{campo}: está cortado por el borde de la captura",
+    "borde": "{campo}: está pegado al borde de la captura y puede faltarle el final",
     "repetido": "{campo}: aparece dos veces con valores distintos",
     "dudoso": "{campo}: se leyó con poca seguridad",
     "dos_lecturas": "{campo}: dos lecturas dieron distinto",
@@ -21,6 +22,7 @@ DUDAS: dict[str, str] = {
     "cliente_largo": "{campo}: ocupa varios renglones; revisa que no traiga otro dato",
     "cliente_mezclado": "{campo}: trae números pegados a letras",
     "cliente_raro": "{campo}: trae una letra o un signo que no es usual",
+    "cliente_letras": "{campo}: trae una I y una l seguidas, que se dibujan igual; compara cómo se escribe",
     "numero_lejano": "{campo}: muy lejos de las demás de la captura",
     "sin_descuento": "{campo}: EFFI no lo muestra en esta orden; se puso 0 y el bruto igual al subtotal",
     "fila_insegura": "No se ve dónde empieza y termina esta fila: compárala completa",

@@ -12,7 +12,7 @@ from statistics import quantiles
 
 import pytest
 from capturas_sinteticas import dibujar_effi, inventar
-from pila import SIN_STRACE, Pila, hay_lector
+from pila import COTIZACIONES, SIN_STRACE, Pila, hay_lector
 
 pytestmark = [pytest.mark.ocr, pytest.mark.skipif(not hay_lector(), reason="faltan los modelos (ORDENES_MODELOS)")]
 DIA = date(2026, 12, 15)
@@ -95,7 +95,7 @@ def prueba_matar_el_lector_a_mitad_no_tumba_nada(tmp_path):
         pila.matar_lector()
         r = pedido.result()
         assert r.status_code == 503 and "Vuelve a intentar" in r.json()["error"]
-        assert c.post("/api/retail", json={"joyas": [{"nombre": "Cadena", "valor": "1850000"}]}).status_code == 200
+        assert c.post("/api/retail", json=COTIZACIONES[0][1]).json()["exito"]
         assert c.get("/api/ordenes/hoja/2026-12-15").status_code == 200
         pila.esperar(pila.socket.exists)
         assert c.leer(imagen).status_code == 200  # volvió solo
@@ -114,11 +114,6 @@ def prueba_una_captura_que_se_demora_demasiado_reinicia_el_lector(tmp_path):
 
 def prueba_con_cinco_lecturas_en_fila_cotizar_sigue_rapido(tmp_path, capsys):
     imagen, _ = captura(6)
-    cotizaciones = [
-        ("/api/retail", {"joyas": [{"nombre": "Cadena", "valor": "1850000"}], "aplicar_envio": True}),
-        ("/api/mayorista", {"joyas": [{"nombre": "Pulso", "peso": "12,5", "categoria": "Nacional", "tipo": "Corriente"}]}),
-        ("/api/precio-tienda", {"peso": "2,5", "calidad": "Nacional Corriente"}),
-    ]
     with Pila(tmp_path) as pila, ThreadPoolExecutor(5) as hilos:
         c = pila.cliente()
         c.leer(captura(1)[0])
@@ -126,10 +121,13 @@ def prueba_con_cinco_lecturas_en_fila_cotizar_sigue_rapido(tmp_path, capsys):
         lecturas = [hilos.submit(p.leer, imagen) for p in personas]
         tiempos = []
         while not all(x.done() for x in lecturas):
-            ruta, cuerpo = cotizaciones[len(tiempos) % 3]
+            ruta, cuerpo = COTIZACIONES[len(tiempos) % 3]
             inicio = time.perf_counter()
-            assert c.post(ruta, json=cuerpo).status_code == 200
+            r = c.post(ruta, json=cuerpo)
             tiempos.append((time.perf_counter() - inicio) * 1000)
+            assert r.json()["exito"] and r.json().get("texto", "$").count("$") and not r.json().get("incompletas"), (
+                r.text
+            )  # cotizó de verdad
             time.sleep(0.02)
         assert [x.result().status_code for x in lecturas] == [200] * 5
     p95 = quantiles(tiempos, n=20)[-1]

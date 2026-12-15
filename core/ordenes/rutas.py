@@ -31,6 +31,7 @@ from .dominio.dudas import leer_dudas
 from .dominio.estados import FaltaConfirmar, devolver, editar, nueva, revisar
 from .dominio.fechas import leer_fecha, leer_hora, nombre_libro
 from .dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Estado, Fila, Orden
+from .dominio.moneda import valor_en_dolares
 from .dominio.numero import es_numero
 from .dominio.validacion import Contexto, validar
 from .errores import donde
@@ -181,7 +182,7 @@ def _leidas(ordenes: list[Leida], dia: date) -> list[tuple[Orden, Contexto, tupl
 
 
 def _mal_escrito(campo: str) -> Negado:
-    return Negado(422, _COMO_ES.get(campo, "Ese valor no es un número"), campo=campo)
+    return Negado(422, _COMO_ES.get(campo, "Escribe un valor positivo, así: 1.234.567,89"), campo=campo)
 
 
 def _con_alertas(orden: Orden, contexto: Contexto, dudas: tuple[Alerta, ...]) -> dict:
@@ -205,6 +206,7 @@ def _vista(g: Guardada, persona: Persona) -> dict:
         "id": g.id,
         "version": g.version,
         "campos": _campos(f.orden),
+        "dolares": valor_en_dolares(f.orden) is not None,
         "revisado": f.estado is Estado.REVISADO,
         "revisado_por": f.revisado_por,
         "revisado_el": f.revisado_el.isoformat() if f.revisado_el else None,
@@ -377,6 +379,7 @@ def registrar(cuerpo: Registrar, s: Servicios, persona: Quien) -> dict:
 def hoja(dia: str, s: Servicios, persona: Quien) -> dict:
     d = _dia(dia)
     return {
+        "hoy": ahora().date().isoformat(),
         "dia": d.isoformat(),
         "ordenes": [_vista(g, persona) for g in s.almacen.entre(persona, d, d)],
         "dias": s.almacen.dias(persona, d.replace(day=1), _fin_de_mes(d)),
@@ -430,7 +433,7 @@ def borrar(orden_id: int, cuerpo: Borrar, s: Servicios, persona: Quien) -> dict:
 
 def _no_existe(s: Servicio, persona: Persona) -> Negado:
     s.almacen.anotar(persona.nombre, "negado", "orden ajena o inexistente")
-    return Negado(404, "No existe.")
+    return Negado(404, "Esa orden ya no está en la hoja: alguien la quitó.")
 
 
 @router.get("/libro/{mes}")
@@ -476,7 +479,7 @@ def anular(cuerpo: Anular, s: Servicios, persona: Jefa) -> dict:
     if cuerpo.persona == persona.id:
         raise Negado(409, "No puedes anular tu propio acceso desde aquí.")
     if not s.acceso.anular(cuerpo.persona, persona.nombre):
-        raise Negado(404, "No existe.")
+        raise Negado(404, "Esa persona ya no está en la lista.")
     return {"ok": True}
 
 

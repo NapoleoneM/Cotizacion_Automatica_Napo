@@ -34,3 +34,7 @@ capturas/
 .hypothesis/
 .ruff_cache/
 .local/
+
+# Lo que deja la actualización en el servidor: la copia de los datos y la versión anterior
+datos.antes-*/
+version-antes.txt

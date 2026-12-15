@@ -421,3 +421,25 @@ def prueba_una_respuesta_del_lector_de_mas_de_dos_megas_no_se_lee(ana, lector):
     assert ana.leer().status_code == 503
     lector.respuesta = buena.ljust(2_000_000)  # justo en el tope sí pasa
     assert ana.leer().status_code == 200
+
+
+def prueba_una_fila_sin_numero_no_se_duplica_al_repetir_la_captura(ana, jefa):
+    """Una fila cortada llega sin número: si se pasa dos veces, el total no puede sumarla dos veces."""
+    cortada = leida(None, hora="10:20:30", neto="4106510.44")
+    assert ana.registrar(cortada).json()["resultado"][0]["que"] == "nueva"
+    assert ana.registrar(cortada).json()["resultado"] == [{"que": "repetida", "dia": HOY}]
+    otra = leida(None, hora="10:25:00", neto="4106510.44")
+    assert ana.registrar(otra).json()["resultado"][0]["que"] == "nueva"  # otra hora: es otra orden
+    assert ana.registrar(cortada, dia="2026-12-14").json()["resultado"][0]["que"] == "nueva"  # otro día también
+    assert jefa.registrar(cortada).json()["resultado"][0]["que"] == "nueva"  # y lo de otra persona no se toca ni se cuenta
+    vacia = {"campos": {"cliente": "Sin Datos"}, "impuestos": None, "dudas": []}
+    assert [ana.registrar(vacia).json()["resultado"][0]["que"] for _ in range(2)] == ["nueva", "nueva"]  # con un dato no se sabe
+
+
+def prueba_la_hoja_dice_que_dia_es_hoy_y_cuales_van_en_dolares(ana):
+    ana.registrar(leida("ORA-279001"), leida("ORA-279002", bruto="600", descuento="0", subtotal="600", neto="600"))
+    hoja = ana.get("/hoja/2026-12-15").json()
+    assert hoja["hoy"] == "2026-12-15" and {o["campos"]["numero"]: o["dolares"] for o in hoja["ordenes"]} == {
+        "ORA-279001": False,
+        "ORA-279002": True,
+    }

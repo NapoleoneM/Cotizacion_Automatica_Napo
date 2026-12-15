@@ -17,10 +17,10 @@ from statistics import median, quantiles
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 
-from pila import Cliente, Pila, memoria  # noqa: E402
+from pila import COTIZACIONES, Cliente, Pila, memoria  # noqa: E402
 from prueba_pila import captura  # noqa: E402
 
-COTIZAR = {"joyas": [{"nombre": "Cadena", "valor": "1850000"}], "aplicar_envio": True}
+COTIZAR = COTIZACIONES[0][1]
 
 
 def numeros(respuesta) -> list[str]:
@@ -37,7 +37,7 @@ class Cotizador(threading.Thread):
     def run(self) -> None:
         while self.seguir:
             inicio = time.perf_counter()
-            assert self.cliente.post("/api/retail", json=COTIZAR).status_code == 200
+            assert self.cliente.post("/api/retail", json=COTIZAR).json()["exito"]
             self.tiempos.append((time.perf_counter() - inicio) * 1000)
             time.sleep(0.05)
 

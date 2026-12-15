@@ -20,7 +20,10 @@
   let leyendo = null;            // la captura que está en la fila: { turno, antes, segundos, cancelada }
   let nota = null;
   let pedidoHoja = 0;            // para descartar respuestas que llegan tarde
+  let cambios = 0;               // cuántas filas han cambiado: una hoja pedida antes de un cambio ya viene vieja
   let repintando = false;
+  const turnos = new Map();      // los cambios de una misma orden van de a uno, en el orden en que se hicieron
+  const porGuardar = new Map();  // «id campo» → lo escrito que todavía no confirma el servidor
 
   // ---------- utilidades
   const plata = v => {
@@ -32,6 +35,7 @@
   // Lo que se ve (corto) y lo que se edita (completo)
   const entero = (campo, v) => DINERO.includes(campo) ? plata(v) : v || "";
   const mostrar = (campo, v) => campo === "hora" ? (v || "").slice(0, 5) : campo === "fecha" && v ? `${+v.slice(8)} ${MESES[+v.slice(5, 7) - 1].slice(0, 3)}` : entero(campo, v);
+  const ordenes = n => n === 1 ? "1 orden" : `${n} órdenes`;
   const diaLargo = d => { const [a, m, n] = d.split("-").map(Number); return `${n} de ${MESES[m - 1]} de ${a}`; };
   const dosCifras = n => String(n).padStart(2, "0");
   const diasDelMes = (a, m) => new Date(a, m, 0).getDate();
@@ -75,9 +79,8 @@
       const s = await pedir("/sesion");
       yo = s.activo ? s : null;
       if (yo) {
-        if (!dia || dia > yo.hoy || dia < yo.desde) dia = yo.hoy;
-        if (yo.borrado) nota = { texto: `El ${diaLargo(yo.borrado.cuando)} se borran las ${yo.borrado.ordenes} órdenes de ${MESES[+yo.borrado.mes.slice(5) - 1]}. Descarga ese libro antes.`, mes: yo.borrado.mes };
-        await traerHoja();
+        if (yo.borrado) nota = { texto: `El ${diaLargo(yo.borrado.cuando)} se ${yo.borrado.ordenes === 1 ? "borra" : "borran"} ${ordenes(yo.borrado.ordenes)} de ${MESES[+yo.borrado.mes.slice(5) - 1]}. Descarga ese libro antes.`, mes: yo.borrado.mes };
+        await traerHoja(!dia || dia > yo.hoy || dia < yo.desde ? yo.hoy : dia);
       }
       pintar();
     } catch (e) { if (e.estado !== 401) { VISTA.replaceChildren(tarjetaDeError(e.message)); } }
@@ -103,6 +106,7 @@
   function pintar() {
     if (!gate.hidden) { VISTA.replaceChildren(); return; }     // con la pantalla del PIN puesta no se dibuja nada detrás
     if (!yo) { VISTA.replaceChildren(pantallaLlave()); return; }
+    if (!dia) return;                                          // todavía no llega la primera hoja
     const arriba = el("div"); arriba.id = "o-arriba"; const abajo = el("div"); abajo.id = "o-abajo";
     VISTA.replaceChildren(cabecera(), arriba, abajo); pintarArriba(); pintarHoja();
   }
@@ -134,10 +138,13 @@
     campo("Día", dias, d, 76, v => ir(a, m, v)); campo("Mes", meses, m, 134, v => ir(a, v, d)); campo("Año", anios, a, 88, v => ir(v, m, d));
     return caja;
   }
-  async function abrirDia(d) { dia = d; try { await traerHoja(); } catch (e) { avisar(e.message); } pintar(); }
-  async function traerHoja() {
-    const turno = ++pedidoHoja, pedido = dia, h = await pedir("/hoja/" + pedido);
-    if (turno === pedidoHoja && pedido === dia) hoja = h;
+  async function abrirDia(d) { try { await traerHoja(d); } catch (e) { if (e.estado !== 401) avisar(e.message); } pintar(); }
+  // El día y sus órdenes cambian juntos: si la hoja no llega, se sigue viendo el día de antes con las suyas.
+  async function traerHoja(d = dia) {
+    const turno = ++pedidoHoja, van = cambios, h = await pedir("/hoja/" + d);
+    if (turno !== pedidoHoja) return;
+    if (van !== cambios) return traerHoja(d);
+    dia = d; hoja = h;
   }
   async function descargar(mes) {
     try {
@@ -161,7 +168,7 @@
     if (leyendo) {
       const { antes = 0, segundos = 0 } = leyendo, falta = segundos < 60 ? `${Math.max(5, Math.ceil(segundos / 5) * 5)} segundos` : `${Math.ceil(segundos / 60)} min`;
       m.append(el("h2", "", antes ? (antes === 1 ? "Hay 1 captura antes que la tuya" : `Hay ${antes} capturas antes que la tuya`) : "Leyendo la captura…"),
-        el("p", "o-sub", `Falta más o menos ${falta}. Puedes seguir trabajando en la hoja.`));
+        el("p", "o-sub", `${falta.startsWith("1 ") ? "Falta" : "Faltan"} más o menos ${falta}. Puedes seguir trabajando en la hoja.`));
       m.setAttribute("role", "status"); a.append(boton("", "", "Cancelar", cancelarLectura));
     }
     else {
@@ -185,6 +192,7 @@
   const activa = () => VISTA.classList.contains("activa") && $("#gate").hidden && !$("#app-principal").classList.contains("bloqueado");
 
   async function preparar(archivo) {      // lo que pese más de 1 MB se comprime aquí, en el navegador
+    if (!archivo.size) throw new Rechazo(0, { error: "Ese archivo está vacío. Usa una captura PNG, JPG o WEBP." });
     if (archivo.size <= MAX_BYTES && TIPOS.includes(archivo.type)) return archivo;
     let mapa; try { mapa = await createImageBitmap(archivo); } catch { throw new Rechazo(0, { error: "Ese archivo no es una imagen. Usa una captura PNG, JPG o WEBP." }); }
     const lienzo = document.createElement("canvas"); lienzo.width = mapa.width; lienzo.height = mapa.height; lienzo.getContext("2d").drawImage(mapa, 0, 0); mapa.close();
@@ -234,7 +242,7 @@
     if (mia.turno) soltarTurno(mia);
   }
   function soltarLectura() { if (lectura) URL.revokeObjectURL(lectura.url); lectura = null; }
-  const paraEnviar = () => ({ dia: lectura.dia, envio: lectura.envio, ordenes: lectura.ordenes.map(({ campos, impuestos, dudas }) => ({ campos, impuestos, dudas })) });
+  const paraEnviar = (L, i = -1, cambio = {}) => ({ dia: L.dia, envio: L.envio, ordenes: L.ordenes.map(({ campos, impuestos, dudas }, k) => ({ campos, impuestos, dudas, ...(k === i && cambio) })) });
 
   function tarjetaLectura() {
     const L = lectura, t = el("div", "o-tarjeta"), pie = el("div", "o-pie"), txt = el("div"), bot = el("div"), foto = el("div", "o-foto"), capa = el("div"), img = el("img"), marco = el("i"), lista = el("div");
@@ -257,38 +265,58 @@
       CAMPOS.forEach(c => {
         const num = DINERO.includes(c) ? " o-num" : "", duda = malos.has(c) ? " duda" : "";
         if (!es) { f.append(el("span", (num + duda + (c === "cliente" ? " o-nombre" : "")).trim(), mostrar(c, o.campos[c]) || "—")); return; }
-        const l = el("label", (num + " o-" + c).trim()), x = el("input", (num + duda).trim()); x.value = entero(c, o.campos[c]); x.spellcheck = false; x.dataset.campo = c;
-        x.onchange = () => corregir(i, c, x); l.append(el("small", "", ROTULOS[c]), x); f.append(l);
+        const l = el("label", (num + " o-" + c).trim()), x = el("input", (num + duda).trim()); x.value = loEscrito(o, c); x.spellcheck = false; x.dataset.campo = c;
+        x.onchange = () => corregir(i, c, x.value); x.onblur = () => { x.value = loEscrito(o, c); }; l.append(el("small", "", ROTULOS[c]), x); f.append(l);
       });
-      if (o.alertas.length && es) f.append(el("p", "", o.alertas.map(a => a.mensaje).join(" · ")));
+      if (es) { const p = el("p", "", o.alertas.map(a => a.mensaje).join(" · ")); p.hidden = !o.alertas.length; f.append(p); }
       if (!es) { f.type = "button"; f.onclick = () => { L.activa = i; pintarFilas(); enfocar(); }; }
       return f;
     };
     const pintarFilas = () => { lista.replaceChildren(...L.ordenes.map((_, i) => fila(i))); resumen(); };
-    async function corregir(i, campo, x) {
-      const o = L.ordenes[i], antes = structuredClone(o);
-      o.campos = { ...o.campos, [campo]: x.value.trim() || null };
-      o.dudas = o.dudas.map(d => ({ ...d, campos: d.campos.filter(c => c !== campo) })).filter(d => d.campos.length);
-      try {
-        const r = await pedir("/validar", { json: paraEnviar() }); if (lectura !== L) return;
-        r.ordenes.forEach((v, k) => { L.ordenes[k].campos = v.campos; L.ordenes[k].alertas = v.alertas; });
-      } catch (e) { if (lectura !== L) return; L.ordenes[i] = antes; avisar(e.message); }
-      const foco = document.activeElement?.dataset?.campo; pintarFilas(); if (foco) lista.querySelector(`[data-campo=${foco}]`)?.focus();
+    // Lo que se ve en un cuadro: lo que la persona escribió y va en camino, o lo último que confirmó el servidor.
+    const loEscrito = (o, c) => o.enCamino?.has(c) ? o.enCamino.get(c) : entero(c, o.campos[c]);
+    // Los cuadros abiertos se ponen al día sin volver a crearlos: crearlos de nuevo borraba lo que se estaba escribiendo.
+    function ponerAlDia(campo, escrito) {
+      [...lista.children].forEach((f, i) => {
+        if (i !== L.activa) { f.replaceWith(fila(i)); return; }
+        const o = L.ordenes[i], malos = new Set(o.alertas.flatMap(a => a.campos)), p = f.querySelector("p");
+        f.querySelectorAll("input").forEach(x => { x.classList.toggle("duda", malos.has(x.dataset.campo)); if (x !== document.activeElement || (x.dataset.campo === campo && x.value === escrito)) x.value = loEscrito(o, x.dataset.campo); });
+        p.textContent = o.alertas.map(a => a.mensaje).join(" · "); p.hidden = !o.alertas.length;
+      });
+      resumen();
+    }
+    // Las correcciones van de a una y en orden. Así una respuesta tardía no pisa la siguiente corrección.
+    let enFila = Promise.resolve(), malas = 0;
+    function corregir(i, campo, escrito) {
+      const o = L.ordenes[i]; (o.enCamino ||= new Map()).set(campo, escrito);
+      enFila = enFila.then(async () => {
+        if (lectura !== L) return;
+        const cambio = { campos: { ...o.campos, [campo]: escrito.trim() || null }, dudas: o.dudas.map(d => ({ ...d, campos: d.campos.filter(c => c !== campo) })).filter(d => d.campos.length) };
+        try {
+          const r = await pedir("/validar", { json: paraEnviar(L, i, cambio) });
+          o.dudas = cambio.dudas; r.ordenes.forEach((v, k) => { L.ordenes[k].campos = v.campos; L.ordenes[k].alertas = v.alertas; });
+        } catch (e) { malas++; if (lectura === L && e.estado !== 401) avisar(`${ROTULOS[campo]}: ${e.message}`); }
+        if (o.enCamino.get(campo) === escrito) o.enCamino.delete(campo);
+        if (lectura === L) ponerAlDia(campo, escrito);
+      });
     }
     async function pasar() {
-      const d = L.dia;
+      const d = L.dia, iban = malas;
       document.activeElement?.blur?.();
+      await enFila; if (malas !== iban || lectura !== L) return;      // lo último que escribió no sirvió: se queda para que lo vea
+      let nuevas;
       try {
-        const { resultado } = await pedir("/registrar", { json: paraEnviar() });
-        const nuevas = resultado.filter(r => r.que === "nueva").length, ya = resultado.filter(r => r.que !== "nueva"), mias = ya.filter(r => r.dia), ajenas = ya.length - mias.length;
-        soltarLectura(); dia = d;
+        const { resultado } = await pedir("/registrar", { json: paraEnviar(L) });
+        nuevas = resultado.filter(r => r.que === "nueva").length; const ya = resultado.filter(r => r.que !== "nueva"), mias = ya.filter(r => r.dia), ajenas = ya.length - mias.length;
+        soltarLectura();
         const partes = [];
         if (mias.length) partes.push(`${mias.length === 1 ? "1 ya estaba" : mias.length + " ya estaban"} en la hoja (${[...new Set(mias.map(r => diaLargo(r.dia)))].join(", ")})`);
         if (ajenas) partes.push(`${ajenas === 1 ? "1 ya la registró" : ajenas + " ya las registró"} otra persona`);
-        nota = partes.length ? { texto: `${nuevas === 1 ? "Entró 1 orden" : `Entraron ${nuevas} órdenes`}. ${partes.join(" y ")}: no se duplicaron.`, bien: true } : null;
-        if (!nota) avisar(`${nuevas === 1 ? "1 orden" : nuevas + " órdenes"} en la hoja. La captura se borró`);
-        await traerHoja(); pintar();
-      } catch (e) { if (e.estado !== 401) avisar(e.message); }
+        const entro = nuevas ? `${nuevas === 1 ? "Entró" : "Entraron"} ${ordenes(nuevas)}` : "No entró ninguna orden nueva";
+        nota = partes.length ? { texto: `${entro}. ${partes.join(" y ")}: no se ${ya.length === 1 ? "duplicó" : "duplicaron"}.`, bien: true } : null;
+        if (!nota) avisar(`${ordenes(nuevas)} en la hoja. La captura se borró`);
+      } catch (e) { if (e.estado !== 401) avisar(e.message); return; }
+      await abrirDia(d);
     }
     pie.append(txt, bot); t.append(pie);
     L.avisos.forEach(a => t.append(el("p", "o-error", a)));
@@ -309,11 +337,11 @@
     const visibles = todas.filter(o => filtro === "todas" || (filtro === "revisadas") === o.revisado);
     visibles.forEach(o => cuerpo.append(filaHoja(o)));
     if (!visibles.length) { const r = el("tr"), d = el("td", "vacia", todas.length ? "No hay órdenes con ese filtro" : "Todavía no hay órdenes de este día"); d.colSpan = CAMPOS.length + (yo.jefa ? 3 : 2); r.append(d); cuerpo.append(r); }
-    H.append(cab); tabla.append(H, cuerpo); if (todas.length) tabla.append(filaTotal(todas)); rueda.append(tabla);
+    H.append(cab); tabla.append(H, cuerpo); if (todas.length) tabla.append(totales(todas)); rueda.append(tabla);
     const D = el("div", "o-dias"), lista = new Map(hoja.dias.map(d => [d.dia, d])); if (!lista.has(dia)) lista.set(dia, { dia, pendientes: 0 });
     [...lista.values()].sort((a, b) => a.dia.localeCompare(b.dia)).forEach(d => {
       const b = el("button", (d.dia === dia ? "si" : "") + (d.pendientes ? " pendiente" : ""), String(+d.dia.slice(8))); b.type = "button";
-      b.title = `${diaLargo(d.dia)}: ${d.total || 0} órdenes, ${d.pendientes || 0} pendientes`; b.onclick = () => abrirDia(d.dia); D.append(b);
+      b.title = `${diaLargo(d.dia)}: ${ordenes(d.total || 0)}, ${d.pendientes === 1 ? "1 pendiente" : (d.pendientes || 0) + " pendientes"}`; b.onclick = () => abrirDia(d.dia); D.append(b);
     });
     D.append(el("span", "o-sub", "Cada cambio se guarda al instante"));
     t.append(arriba, rueda, D); repintando = true; z.replaceChildren(t); repintando = false; rueda.scrollTop = previo;
@@ -323,23 +351,30 @@
     return [["todas", `Todas ${todas}`], ["pendientes", `Pendientes ${pen}`], ["revisadas", `Revisadas ${todas - pen}`]];
   };
   // El total es siempre el del día completo, sin importar el filtro. Se suma en centavos enteros: sin decimales no hay redondeos.
-  function filaTotal(todas) {
-    const pie = el("tfoot"), r = el("tr", "o-total"), dice = el("td"), sobra = el("td");
+  // EFFI pone «$» a los pesos y a los dólares: cada moneda se suma aparte.
+  function totales(todas) {
+    const pie = el("tfoot"), dolares = todas.filter(o => o.dolares), pesos = todas.filter(o => !o.dolares);
+    if (!dolares.length) pie.append(filaTotal("Total del día", pesos));
+    else { if (pesos.length) pie.append(filaTotal("Total en pesos", pesos)); pie.append(filaTotal("Total en dólares", dolares)); }
+    return pie;
+  }
+  function filaTotal(titulo, todas) {
+    const r = el("tr", "o-total"), dice = el("td"), sobra = el("td");
     const centavos = v => { const [e, d = ""] = String(v).split("."); return BigInt(e + d.padEnd(2, "0").slice(0, 2)); };
     const pen = todas.filter(o => !o.revisado).length, faltan = todas.filter(o => DINERO.some(c => o.campos[c] == null)).length;
-    const detalle = [todas.length === 1 ? "1 orden" : `${todas.length} órdenes`]; if (pen) detalle.push(`${pen} por revisar`); if (faltan) detalle.push(`faltan valores en ${faltan}`);
-    dice.colSpan = 4; dice.append(el("b", "", "Total del día"), el("span", "", detalle.join(" · "))); r.append(dice);
+    const detalle = [ordenes(todas.length)]; if (pen) detalle.push(`${pen} por revisar`); if (faltan) detalle.push(`faltan valores en ${faltan}`);
+    dice.colSpan = 4; dice.append(el("b", "", titulo), el("span", "", detalle.join(" · "))); r.append(dice);
     DINERO.forEach(c => {
       const suma = todas.reduce((s, o) => o.campos[c] == null ? s : s + centavos(o.campos[c]), 0n), t = String(suma).padStart(3, "0");
       r.append(el("td", "o-num", plata(`${t.slice(0, -2)}.${t.slice(-2)}`)));
     });
-    sobra.colSpan = yo.jefa ? 3 : 2; r.append(sobra); pie.append(r); return pie;
+    sobra.colSpan = yo.jefa ? 3 : 2; r.append(sobra); return r;
   }
   function filaHoja(o) {
     const r = el("tr"), malos = new Map(); r.dataset.id = o.id;
     o.alertas.forEach(a => a.campos.forEach(c => malos.set(c, [...(malos.get(c) || []), a.mensaje])));
     CAMPOS.forEach(c => {
-      const d = el("td", [DINERO.includes(c) ? "o-num" : c === "cliente" ? "cliente" : "", malos.has(c) && !o.revisado ? "duda" : ""].join(" ").trim(), mostrar(c, o.campos[c]));
+      const d = el("td", [DINERO.includes(c) ? "o-num" : c === "cliente" ? "cliente" : "", malos.has(c) && !o.revisado ? "duda" : ""].join(" ").trim(), porGuardar.get(`${o.id} ${c}`) ?? mostrar(c, o.campos[c]));
       d.contentEditable = LIBRE ? "plaintext-only" : "true"; d.spellcheck = false; d.dataset.campo = c; d.setAttribute("aria-label", ROTULOS[c]);
       if (malos.has(c)) d.title = malos.get(c).join("\n");
       let antes = "";
@@ -364,12 +399,12 @@
   }
   function cambiarFila(nueva) {
     const i = hoja.ordenes.findIndex(x => x.id === nueva.id); if (i < 0) return;
-    hoja.ordenes[i] = nueva;
+    hoja.ordenes[i] = nueva; cambios++;
     const d = hoja.dias.find(x => x.dia === dia); if (d) d.pendientes = hoja.ordenes.filter(x => !x.revisado).length;
     const activo = document.activeElement, campo = activo?.dataset?.campo, id = activo?.closest?.("#o-abajo tr")?.dataset.id, escrito = activo?.textContent;
     if (id && campo && id !== String(nueva.id)) {     // está escribiendo en otra fila: no se le quita el cursor
       $(`#o-abajo tr[data-id="${nueva.id}"]`)?.replaceWith(filaHoja(nueva));
-      $("#o-abajo tfoot")?.replaceWith(filaTotal(hoja.ordenes));
+      $("#o-abajo tfoot")?.replaceWith(totales(hoja.ordenes));
       document.querySelectorAll("#o-abajo .o-grupo button").forEach((b, k) => { b.textContent = cuentas()[k][1]; });
       return;
     }
@@ -383,22 +418,38 @@
     if (e.cuerpo?.actual) cambiarFila(e.cuerpo.actual); else if (e.estado === 404) { await traerHoja().catch(() => {}); pintarHoja(); }
     if (e.estado !== 401) avisar(e.message);
   }
-  async function editar(o, campo, valor, celda) {
-    const actual = hoja.ordenes.find(x => x.id === o.id) || o;
-    try { cambiarFila(await pedir(`/${o.id}/editar`, { json: { version: actual.version, campo, valor } })); } catch (e) { celda.textContent = mostrar(campo, o.campos[campo]); await choque(e); }
+  // Cada cambio espera al anterior de la misma orden. Si salieran juntos, el segundo llevaría la versión vieja y
+  // parecería que otra persona cambió la orden.
+  function enTurno(id, hacer) {
+    const mio = (turnos.get(id) || Promise.resolve()).then(hacer).finally(() => { if (turnos.get(id) === mio) turnos.delete(id); });
+    turnos.set(id, mio); return mio;
   }
-  async function estado(o, revisado, confirma = false) {
-    const actual = hoja.ordenes.find(x => x.id === o.id) || o;
+  const laDeAhora = o => hoja.ordenes.find(x => x.id === o.id) || o;
+  function editar(o, campo, valor, celda) {
+    const clave = `${o.id} ${campo}`; porGuardar.set(clave, valor);
+    const listo = () => { if (porGuardar.get(clave) === valor) porGuardar.delete(clave); };
+    return enTurno(o.id, async () => {
+      const actual = laDeAhora(o);
+      if (actual.campos[campo] !== o.campos[campo]) { listo(); cambiarFila(actual); avisar(`${ROTULOS[campo]}: alguien lo cambió mientras escribías. Te muestro cómo quedó.`); return; }
+      try { const nueva = await pedir(`/${o.id}/editar`, { json: { version: actual.version, campo, valor } }); listo(); cambiarFila(nueva); }
+      catch (e) { listo(); celda.textContent = mostrar(campo, actual.campos[campo]); if (!e.cuerpo?.actual) cambiarFila(actual); await choque(e); }
+    });
+  }
+  const estado = (o, revisado) => enTurno(o.id, () => cambiarEstado(o, revisado));
+  async function cambiarEstado(o, revisado, confirma = false) {
+    const actual = laDeAhora(o);
     try { cambiarFila(await pedir(`/${o.id}/estado`, { json: { version: actual.version, revisado, confirma } })); } catch (e) {
       if (!e.cuerpo?.confirmar) { await choque(e); return; }
       const ul = el("ul"); actual.alertas.forEach(a => ul.append(el("li", "", a.mensaje)));
-      if (await preguntar("¿La marco como revisada?", "Esta orden tiene datos por revisar:", ul, "Sí, está bien", "oro")) await estado(o, revisado, true);
+      if (await preguntar("¿La marco como revisada?", "Esta orden tiene datos por revisar:", ul, "Sí, está bien", "oro")) await cambiarEstado(o, revisado, true);
     }
   }
   async function quitar(o) {
-    const actual = hoja.ordenes.find(x => x.id === o.id) || o;
+    const actual = laDeAhora(o);
     if (!await preguntar(`¿Quito ${actual.campos.numero || "esta orden"} de la hoja?`, "Se borra de la hoja y del libro. No se puede deshacer, pero puedes volver a leer la captura.", null, "Quitar", "peligro")) return;
-    try { await pedir(`/${o.id}/borrar`, { json: { version: actual.version } }); await traerHoja(); pintarHoja(); avisar("Orden quitada"); } catch (e) { await choque(e); }
+    await enTurno(o.id, async () => {
+      try { await pedir(`/${o.id}/borrar`, { json: { version: laDeAhora(o).version } }); await traerHoja(); pintarHoja(); avisar("Orden quitada"); } catch (e) { await choque(e); }
+    });
   }
 
   // ---------- ventanas
@@ -438,7 +489,7 @@
         return r;
       }));
     };
-    const d = ventana(el("h2", "", "Llaves del equipo"), el("p", "o-sub", "Cada asesor activa su navegador con su propia llave. Si alguien cambia de equipo, crea otra."), f, e, clave, lista, a);
+    const d = ventana(el("h2", "", "Llaves del equipo"), el("p", "o-sub", "Cada asesor activa su navegador con su propia llave. Si alguien cambia de equipo, anula la anterior y crea otra."), f, e, clave, lista, a);
     a.append(boton("", "", "Cerrar", () => d.close())); pintarLista().catch(x => { e.textContent = x.message; });
   }
 
@@ -449,14 +500,19 @@
   new MutationObserver(() => {
     if (gate.hidden) return;
     if (leyendo) cancelarLectura();
-    soltarLectura(); document.querySelectorAll("dialog[open]").forEach(d => d.close()); yo = null; nota = null; hoja = { ordenes: [], dias: [] }; abierta = false; VISTA.replaceChildren();
+    soltarLectura(); document.querySelectorAll("dialog[open]").forEach(d => d.close()); yo = null; nota = null; hoja = { ordenes: [], dias: [] }; porGuardar.clear(); abierta = false; VISTA.replaceChildren();
   }).observe(gate, { attributes: true, attributeFilter: ["hidden"] });
   new MutationObserver(() => { if (gate.hidden && activa() && !abierta) { abierta = true; entrar(); } }).observe(gate, { attributes: true, attributeFilter: ["hidden"] });
   const ocupado = () => document.querySelector("dialog[open]") || document.activeElement?.isContentEditable;
   async function refrescar() {
     if (!activa() || !yo || document.hidden || ocupado()) return;
-    const antes = JSON.stringify(hoja);
-    try { await traerHoja(); if (JSON.stringify(hoja) !== antes && !ocupado()) pintarHoja(); } catch { /* se reintenta en el próximo ciclo */ }
+    const antes = JSON.stringify(hoja), suDia = dia;
+    try {
+      await traerHoja();
+      // Cambió el día con la página abierta: quien estaba en «hoy» pasa al día nuevo, si no tiene nada a medias.
+      if (hoja.hoy !== yo?.hoy && yo && !lectura && !leyendo && !ocupado()) { if (suDia === yo.hoy) dia = ""; await entrar(); return; }
+      if (JSON.stringify(hoja) !== antes && !ocupado()) pintarHoja();
+    } catch { /* se reintenta en el próximo ciclo */ }
   }
   setInterval(refrescar, REFRESCO_MS); document.addEventListener("visibilitychange", refrescar);
   // Si hay algo leído sin pasar a la hoja, cerrar la pestaña lo pierde: se avisa.

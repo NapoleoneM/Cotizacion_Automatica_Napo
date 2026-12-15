@@ -1,0 +1,50 @@
+"""Capturas cortadas por la derecha, a mitad de un valor, con el motor de verdad.
+
+El motor lee «4.501» donde decía «4.501.771» y lo da por bueno. Las primeras semillas son las que lo hicieron fallar sin
+aviso antes de revisar el borde (2026-12-15).
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import random
+from pathlib import Path
+
+import pytest
+from capturas_sinteticas import dibujar_effi, inventar
+from pila import hay_lector
+from prueba_listado import DIA, callados
+
+from core.ordenes.lectura.listado import leer_listado, lugares_por_leer
+
+pytestmark = [pytest.mark.ocr, pytest.mark.skipif(not hay_lector(), reason="faltan los modelos (ORDENES_MODELOS)")]
+PLATA = ("Total bruto", "Descuento", "Subtotal", "Impuestos", "Total neto")
+
+
+@pytest.fixture(scope="module")
+def lector():
+    from core.ordenes.lectura.ocr import Lector
+
+    return Lector(Path(os.environ["ORDENES_MODELOS"]))
+
+
+def recorte(semilla: int):
+    azar = random.Random(semilla)
+    hoja = dibujar_effi(inventar(azar.choice((1, 1, 2)), azar, DIA), azar, letra=azar.choice((13, 15, 17)), lineas=azar.random() < 0.6)
+    alto = hoja.imagen.size[1]
+    valor = azar.choice([c for c in hoja.cajas if c[0].split(":")[0] in PLATA])
+    derecha = round(azar.uniform(valor[1] + (valor[3] - valor[1]) * 0.45, valor[3] + 6))
+    lado = azar.random()
+    arriba = azar.randint(0, 30) if lado < 0.2 else 0
+    abajo = azar.randint(0, 45) if 0.2 < lado < 0.4 else 0
+    salida = io.BytesIO()
+    hoja.imagen.crop((0, arriba, derecha, alto - abajo)).save(salida, "PNG")
+    return salida.getvalue(), hoja.ordenes
+
+
+@pytest.mark.parametrize("semilla", [2, 9, 20, 45, 62, 101, 104, 117, 145, 410, 432])
+def prueba_un_valor_cortado_por_la_derecha_no_pasa_callado(lector, semilla):
+    imagen, ordenes = recorte(semilla)
+    abierta = lector.leer(imagen, lugares_por_leer)
+    assert callados(leer_listado(abierta.vista, abierta.releer), ordenes) == []

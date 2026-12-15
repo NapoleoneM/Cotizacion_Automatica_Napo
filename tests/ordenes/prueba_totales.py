@@ -8,7 +8,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from core.ordenes.dominio.modelos import CAMPOS_DINERO, Estado, Fila, Orden
-from core.ordenes.dominio.totales import sumar
+from core.ordenes.dominio.moneda import PISO_PESOS, valor_en_dolares
+from core.ordenes.dominio.totales import sumar, sumar_por_moneda
 
 VALORES = st.none() | st.decimals(min_value=0, max_value=10**9, places=2)
 
@@ -39,3 +40,23 @@ def prueba_el_total_no_depende_del_orden_ni_de_como_se_parta(filas):
     a, b, junto, alreves = sumar(todas[:mitad]), sumar(todas[mitad:]), sumar(todas), sumar(todas[::-1])
     assert junto == alreves and junto.incompletas == a.incompletas + b.incompletas
     assert all(junto.valores[c] == a.valores[c] + b.valores[c] for c in CAMPOS_DINERO)
+
+
+@given(st.lists(st.fixed_dictionaries(dict.fromkeys(CAMPOS_DINERO, VALORES)), max_size=12))
+def prueba_pesos_y_dolares_se_reparten_sin_perder_ni_repetir(filas):
+    todas = [fila(**f) for f in filas]
+    pesos, dolares = sumar_por_moneda(todas)
+    assert pesos.ordenes + dolares.ordenes == len(todas) and pesos.incompletas + dolares.incompletas == sumar(todas).incompletas
+    assert all(pesos.valores[c] + dolares.valores[c] == sumar(todas).valores[c] for c in CAMPOS_DINERO)
+
+
+def prueba_que_es_una_orden_en_dolares():
+    """El operador confirmó (2026-12-15) que un neto de cientos con «$» es una orden en dólares."""
+    d = Decimal
+    casos = [
+        ({"neto": d("573.45")}, "neto"), ({"neto": PISO_PESOS - d("0.01")}, "neto"), ({"neto": PISO_PESOS}, None),
+        ({"neto": d(0), "subtotal": d(0), "bruto": d("80")}, "bruto"), ({"neto": d(0), "bruto": d("80000")}, None),
+        ({"subtotal": d("90")}, "subtotal"), ({}, None), ({"neto": d("900000"), "descuento": d("10")}, None),
+    ]  # fmt: skip
+    for valores, campo in casos:
+        assert valor_en_dolares(Orden(**valores)) == campo, valores

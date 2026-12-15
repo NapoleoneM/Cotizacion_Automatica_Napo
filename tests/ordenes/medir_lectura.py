@@ -29,6 +29,7 @@ from core.ordenes.lectura.listado import leer_listado, lugares_por_leer  # noqa:
 from core.ordenes.lectura.ocr import Lector  # noqa: E402
 
 DIA = date(2026, 12, 15)
+TOPE_SEGUNDOS = 10  # RNF-05
 
 
 def comparar(lectura, verdad):
@@ -91,18 +92,19 @@ def main() -> None:
     semillas = int(sys.argv[1]) if len(sys.argv) > 1 else 2
     procesos = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     nombres = [*variantes(), *VARIANTES_EFFI]
-    total = 0
+    total = perdidas = 0
+    peor = 0.0
     with ProcessPoolExecutor(procesos, mp_context=get_context("spawn")) as grupo:
         for r in grupo.map(medir, nombres, [semillas] * len(nombres)):
             bien, vacios, avisados = r["suma"]
-            total += len(r["callados"])
+            total, perdidas, peor = total + len(r["callados"]), perdidas + r["perdidas"], max(peor, r["peor"])
             print(
                 f"{r['nombre']:18} bien {bien:4} vacíos {vacios:2} con alerta {avisados:2} callados {len(r['callados'])} "
                 f"perdidas {r['perdidas']} peor {r['peor']:.1f} s {r['memoria']:.0f} MB {r['dudas']} {r['callados'][:6]}",
                 flush=True,
             )
-    print(f"valores equivocados sin alerta: {total}")
-    raise SystemExit(1 if total else 0)
+    print(f"valores equivocados sin alerta: {total} · órdenes perdidas: {perdidas} · la más lenta: {peor:.1f} s (tope {TOPE_SEGUNDOS})")
+    raise SystemExit(1 if total or perdidas or peor > TOPE_SEGUNDOS else 0)
 
 
 if __name__ == "__main__":

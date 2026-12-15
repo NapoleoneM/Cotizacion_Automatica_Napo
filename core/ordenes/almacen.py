@@ -77,6 +77,8 @@ class Almacen:
             if otra:
                 mia = persona.es_jefa or otra["persona_id"] == persona.id
                 return {"que": "repetida", "dia": otra["dia"] if mia else None}
+        elif _ya_esta_sin_numero(cx, persona, dia, fila):
+            return {"que": "repetida", "dia": dia.isoformat()}
         columnas = _a_columnas(fila)
         nombres = ("persona_id", "dia", *columnas, "creada_el", "cambiada_el")
         valores = (persona.id, dia.isoformat(), *columnas.values(), t.isoformat(), t.isoformat())
@@ -165,6 +167,19 @@ class Almacen:
 
 
 _LEER = "SELECT o.*, p.nombre AS asesor FROM ordenes o JOIN personas p ON p.id = o.persona_id WHERE (? OR o.persona_id = ?)"
+
+
+def _ya_esta_sin_numero(cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila) -> bool:
+    """Una fila cortada llega sin número. Si la misma captura se pasa otra vez, no se suma dos veces.
+
+    Es la misma si coinciden todos estos datos y hay al menos dos: con uno solo no se puede saber."""
+    nuevos = _a_columnas(fila)
+    datos = {c: nuevos[c] for c in ("fecha", "hora", "cliente", "subtotal", "neto")}
+    if sum(v is not None for v in datos.values()) < 2:
+        return False
+    iguales = " AND ".join(f"{c} IS ?" for c in datos)
+    buscar = f"SELECT 1 FROM ordenes WHERE numero IS NULL AND persona_id = ? AND dia = ? AND {iguales}"
+    return cx.execute(buscar, (persona.id, dia.isoformat(), *datos.values())).fetchone() is not None
 
 
 def _visibles(persona: Persona) -> tuple[bool, int]:

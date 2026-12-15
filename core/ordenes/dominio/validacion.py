@@ -15,12 +15,10 @@ from decimal import Decimal
 from .dinero import CENTAVO, escribir_dinero
 from .fechas import fecha_larga
 from .modelos import CAMPOS, CAMPOS_DINERO, ROTULOS, Alerta, Orden
+from .moneda import valor_en_dolares
 from .numero import es_numero
 
 IVA = Decimal("0.19")
-# EFFI no dice la moneda. Las órdenes de la tienda de Estados Unidos van en dólares y rondan 600; en pesos, una
-# orden por debajo de este valor es rarísima. Es un aviso, no un cálculo.
-PISO_PESOS = Decimal(5000)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +32,7 @@ class Contexto:
 def _faltantes(orden: Orden, _: Contexto) -> Iterable[Alerta]:
     for campo in CAMPOS:
         if getattr(orden, campo) in (None, ""):
-            yield Alerta(f"falta_{campo}", (campo,), f"{ROTULOS[campo]}: no se pudo leer")
+            yield Alerta(f"falta_{campo}", (campo,), f"{ROTULOS[campo]}: falta")
 
 
 def _numero(orden: Orden, _: Contexto) -> Iterable[Alerta]:
@@ -84,8 +82,9 @@ def _otro_dia(orden: Orden, contexto: Contexto) -> Iterable[Alerta]:
 
 
 def _moneda(orden: Orden, _: Contexto) -> Iterable[Alerta]:
-    if orden.neto is not None and 0 < orden.neto < PISO_PESOS:
-        yield Alerta("moneda", ("neto",), "Valor muy bajo: ¿la orden es en dólares?")
+    campo = valor_en_dolares(orden)
+    if campo:
+        yield Alerta("moneda", (campo,), "Valor muy bajo para pesos: se suma aparte, en dólares. Confirma que lo sea")
 
 
 REGLAS: tuple[Callable[[Orden, Contexto], Iterable[Alerta]], ...] = (

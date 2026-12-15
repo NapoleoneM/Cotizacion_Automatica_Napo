@@ -19,7 +19,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from statistics import median
 
 from ..dominio.dinero import leer_dinero
@@ -71,6 +71,9 @@ class _Columna:
     titulo: str = ""
 
 
+_DE_PLATA = {*CAMPOS_DINERO, "impuestos"}
+
+
 @dataclass(slots=True)
 class _Hallazgos:
     ancho: float
@@ -95,6 +98,8 @@ class _Hallazgos:
             self.trozos[campo] = list(partes or [caja])
         if caja.confianza < CONFIANZA_MINIMA:
             self.dudar("dudoso", campo)
+        if campo not in _DE_PLATA and _junto_al_borde(caja, self.ancho):  # los valores los revisa la cuenta
+            self.dudar("borde", campo)
 
     def dudar(self, codigo: str, campo: str) -> None:
         nueva = duda(codigo, (campo,))
@@ -117,10 +122,15 @@ _ROTULOS_TOTALES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("impuestos", re.compile(r"(?:total\s?)?(?:impuestos?|imp|iva)")),
     ("otro", re.compile(r"(?:retencion(?:es)?|propina|pendiente)")),
 )
-_DOCUMENTO = re.compile(r"^(?:cc|nit|ce|ti|die|pspt|pp|pasaporte|rut|id|doc|documento)\b[ .:]*[a-z]{0,3}\d|^\d{5,}", re.I)
+# Los tipos de identificación de EFFI (NIT, CC, PSPT, CE, TE, DIE, PEP, TI, RC) y otros usuales.
+_DOCUMENTO = re.compile(
+    r"^(?:cc|nit|ce|te|ti|rc|d[il1]e|pep|ppt|pspt|pp|pasaporte|rut|id|doc|documento)\b[ .:]*[a-z]{0,3}\d|^\D{0,6}\d{5,}", re.I
+)
 # El rótulo sin número (un cliente sin documento, o una captura con el número tapado) también cierra el nombre.
 # «TI» o «ID» solos podrían ser parte de una razón social: esos necesitan los dos puntos.
-_ROTULO_SOLO = re.compile(r"^(?:(?:c\.?\s?c|nit)\W*|(?:c\.?\s?e|ti|pasaporte|pspt|pp|rut|id|doc|documento)\s*:\W*)$", re.I)
+_ROTULO_SOLO = re.compile(
+    r"^(?:(?:c\.?\s?c|nit|d[il1]e|pspt|ppt)\W*|(?:c\.?\s?e|te|ti|rc|pep|pp|pasaporte|rut|id|doc|documento)\s*:\W*)$", re.I
+)
 _NO_ES_NOMBRE = re.compile(r"^(?:tel|cel|dir|email|correo|ciudad|calle|carrera|cra|cll|cl|kr|av|avenida|diagonal|transversal)\b", re.I)
 _TITULOS = {
     "cliente": re.compile(r"^(?:nombre )?clientes?$"),
@@ -230,7 +240,10 @@ def _bandas(vista: Vista, cuerpo: list[Caja], anclas: list[Caja], piso: float | 
     if not lineas and arriba:
         inicios = [c.y0 - c.alto * 0.4 for c in anclas]
         limites = list(zip(inicios, [*inicios[1:], vista.alto + 1], strict=True))
-        return [_Banda(a, b, cortada=i == len(limites) - 1 and _se_corta(vista, cuerpo, a)) for i, (a, b) in enumerate(limites)]
+        bandas = [_Banda(a, b, cortada=i == len(limites) - 1 and _se_corta(vista, cuerpo, a)) for i, (a, b) in enumerate(limites)]
+        # Lo que quede por encima del primer número es una fila a la que el recorte le quitó el suyo.
+        encima = [c for c in cuerpo if c.centro_y < inicios[0]]
+        return [_Banda(piso or 0.0, inicios[0], cortada=True), *bandas] if _parece_fila(encima) else bandas
     if not lineas:
         return _bandas_por_blancos(cuerpo, anclas, piso)
     primera = 0.0 if piso is None else piso
@@ -444,8 +457,9 @@ def _cliente(cajas: list[Caja], hallazgos: _Hallazgos) -> None:
     termina = False
     for caja in cajas:
         texto = re.sub(r"^\s*(?:cliente|nombre)\s*:\s*", "", caja.texto, flags=re.I)
-        documento = _DOCUMENTO.match(texto.strip()) or _ROTULO_SOLO.match(texto.strip())
-        if documento or _NO_ES_NOMBRE.match(_plano(texto)) or texto.rstrip().endswith(":"):
+        otro_dato = _NO_ES_NOMBRE.match(_plano(texto))  # un teléfono también son muchas cifras, y no es el documento
+        documento = not otro_dato and (_DOCUMENTO.match(texto.strip()) or _ROTULO_SOLO.match(texto.strip()))
+        if documento or otro_dato or texto.rstrip().endswith(":"):
             termina = bool(documento)
             break
         if any(c.isalpha() for c in texto):
@@ -466,6 +480,8 @@ def _cliente(cajas: list[Caja], hallazgos: _Hallazgos) -> None:
         hallazgos.dudar("cliente_mezclado", "cliente")
     if _letras_raras(limpio):
         hallazgos.dudar("cliente_raro", "cliente")
+    if re.search(r"Il|lI", junta.texto):  # «McIlroy» o «ViIla»: aquí la palabra no alcanza para saberlo
+        hallazgos.dudar("cliente_letras", "cliente")
     if not termina:
         hallazgos.dudar("cliente_solo", "cliente")
     if len(nombre) > 2:
@@ -552,6 +568,63 @@ def _totales(columna: list[Caja], fila: list[Caja], hallazgos: _Hallazgos, ancla
     for campo, valor, caja in hallados:
         if campo != "otro":
             hallazgos.anotar(campo, valor, caja)
+    _revisar_borde(hallados, hallazgos)
+
+
+# Cada valor sale de otros dos: bruto − descuento = subtotal, y subtotal + impuestos = neto.
+_CUENTAS: tuple[tuple[str, str, str, Callable[[Decimal, Decimal], Decimal]], ...] = (
+    ("bruto", "subtotal", "descuento", Decimal.__add__),
+    ("descuento", "bruto", "subtotal", Decimal.__sub__),
+    ("subtotal", "bruto", "descuento", Decimal.__sub__),
+    ("subtotal", "neto", "impuestos", Decimal.__sub__),
+    ("impuestos", "neto", "subtotal", Decimal.__sub__),
+    ("neto", "subtotal", "impuestos", Decimal.__add__),
+)
+_CON_CENTAVOS = re.compile(r"\d{1,3}(?:([.,])\d{3})+(?!\1)[.,]\d{2}\s*$")
+
+
+def _junto_al_borde(caja: Caja, ancho: float) -> bool:
+    """Sin el blanco de una cifra a la derecha no se sabe si ahí terminaba: «4.501.771» cortado se lee «4.501»."""
+    return caja.x1 > ancho - caja.alto * 0.8
+
+
+def _revisar_borde(hallados: list[tuple[str, Decimal | None, Caja]], hallazgos: _Hallazgos) -> None:
+    """Un valor pegado al borde derecho se acepta si termina en centavos o si la cuenta con otros dos firmes lo confirma.
+
+    Si el borde se comió los centavos, la cuenta da el valor completo y lo que se ve lo respalda: tiene que ser igual
+    hasta donde alcanza a verse. Lo que no se pueda confirmar queda con alerta.
+    """
+    cerca = {campo: caja for campo, _, caja in hallados if campo != "otro" and _junto_al_borde(caja, hallazgos.ancho)}
+    if not cerca:
+        return
+    valores = hallazgos.valores
+    firmes = {
+        campo for campo, _, caja in hallados
+        if campo in valores and (campo not in cerca or valores[campo] == 0 or _CON_CENTAVOS.search(caja.texto))
+    }  # fmt: skip
+    for _ in _CUENTAS:  # cada vuelta puede dejar firme el dato que le faltaba a otra cuenta
+        for campo, una, otra, cuenta in _CUENTAS:
+            if campo in cerca and campo not in firmes and {una, otra} <= firmes:
+                completo = cuenta(valores[una], valores[otra])
+                if _se_ve_el_comienzo(cerca[campo], completo, hallazgos.alto):
+                    valores[campo] = completo
+                    hallazgos.dudas = [d for d in hallazgos.dudas if d != duda("cortado", (campo,))]
+                    firmes.add(campo)
+    if "impuestos" not in firmes:
+        valores.pop("impuestos", None)  # solo sirven para comprobar, y uno cortado comprobaría mal
+    for campo in cerca:
+        if campo in valores and campo not in firmes:
+            hallazgos.dudar("borde", campo)
+
+
+def _se_ve_el_comienzo(caja: Caja, completo: Decimal, alto: float) -> bool:
+    if completo <= 0 or caja.x0 <= 1 or caja.y0 <= 0.5 or caja.y1 >= alto - 0.5:
+        return False
+    visible = leer_dinero((_partir_rotulo(caja.texto)[1] or caja.texto).rstrip(" .,"))
+    if not visible:
+        return False
+    cifras = -int(visible.normalize().as_tuple().exponent) if visible % 1 else 0
+    return completo.quantize(Decimal(1).scaleb(-cifras), ROUND_DOWN) == visible
 
 
 def _totales_omitidos(

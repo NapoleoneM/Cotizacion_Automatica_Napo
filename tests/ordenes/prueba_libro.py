@@ -75,10 +75,22 @@ def numero(texto: str) -> float | None:
     if not texto:
         return None
     partes = re.split(r"[.,]", texto)
-    return float("".join(partes[:-1]) + "." + partes[-1]) if len(partes) > 1 and len(partes[-1]) == 2 else float("".join(partes))
+    return float("".join(partes[:-1]) + "." + partes[-1]) if len(partes) > 1 and len(partes[-1]) < 3 else float("".join(partes))
 
 
 @con_libreoffice
+def prueba_el_libro_suma_pesos_y_dolares_aparte(ana, tmp_path):
+    dolar = {"bruto": "573.45", "descuento": "0", "subtotal": "573.45", "neto": "573.45"}
+    ana.registrar(leida("ORA-270501"), leida("ORA-270502", **dolar), leida("ORA-270503", **dolar))
+    ana.registrar(leida("ORA-270504", **dolar), dia="2026-12-14")
+    hojas = abrir_con_libreoffice(ana.get("/libro/2026-12").content, tmp_path)
+    quince = next(v for k, v in hojas.items() if "15" in k)
+    catorce = next(v for k, v in hojas.items() if "14" in k)
+    assert [f[0] for f in quince[-2:]] == ["Total en pesos", "Total en dólares"] and [f[2] for f in quince[-2:]] == ["1 orden", "2 órdenes"]
+    assert [numero(f[7]) for f in quince[-2:]] == [107100, 1146.90]
+    assert catorce[-1][0] == "Total en dólares" and len(catorce) == 3  # sin órdenes en pesos no hay fila de pesos
+
+
 def prueba_un_mes_vacio_tambien_abre(ana, tmp_path):
     hojas = abrir_con_libreoffice(ana.get("/libro/2026-11").content, tmp_path)
     assert [len(h) for h in hojas.values()] == [1]

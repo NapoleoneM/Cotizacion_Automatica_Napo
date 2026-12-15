@@ -9,6 +9,7 @@ from core.ordenes.dominio.validacion import Contexto, validar
 from core.ordenes.lectura.cajas import Caja, Vista
 from core.ordenes.lectura.listado import _ortografia, leer_listado, lugares_por_leer
 
+PLATA = ("Total bruto", "Descuento", "Subtotal", "Impuestos", "Total neto")
 DIA = date(2026, 12, 15)
 
 
@@ -233,6 +234,78 @@ def prueba_sin_descuento_solo_avisa_si_pudo_quedar_algo_por_fuera():
     assert vistas > 8
 
 
+def _con_descuento():
+    return next(h for h in (effi(s, 1) for s in range(200)) if h.ordenes[0]["descuento"] and h.ordenes[0]["bruto"] % 1)
+
+
+@pytest.mark.parametrize("quita", [2, 3, 1])  # «567,89» → «567,», «567» y «567,8»
+def prueba_si_el_borde_se_come_los_centavos_la_cuenta_los_da(quita):
+    """Visto en una captura real: se leen los pesos del bruto y la coma queda en el borde (operador, 2026-12-15)."""
+    hoja = _con_descuento()
+    orden, (ancho, alto) = hoja.ordenes[0], hoja.imagen.size
+
+    def cortada(rotulo, texto=None):
+        return [Caja(texto or c.texto[:-quita], c.x0, c.y0, ancho - 0.4, c.y1) if c.texto.startswith(rotulo) else c for c in cajas(hoja)]
+
+    for rotulo, campo in (("Total bruto", "bruto"), ("Subtotal", "subtotal"), ("Total neto", "neto")):
+        leida = leer_listado(Vista(tuple(cortada(rotulo)), ancho, alto, tuple(hoja.lineas), ())).ordenes[0]
+        if orden[campo] % 1:
+            assert (getattr(leida.orden, campo), leida.dudas) == (orden[campo], ()), campo
+    # Si lo que se ve no coincide con la cuenta, no se completa nada: vacío y con alerta.
+    for otro in ("Total bruto: $ 1", "Total bruto: $ 99.999.999", f"Total bruto: $ {int(orden['bruto']) + 1}"):
+        leida = leer_listado(Vista(tuple(cortada("Total bruto", otro)), ancho, alto, tuple(hoja.lineas), ())).ordenes[0]
+        assert leida.orden.bruto is None and "cortado" in {d.codigo for d in leida.dudas}
+
+
+@pytest.mark.parametrize(("blanco", "avisa"), [(2, True), (10, True), (30, False)])
+def prueba_un_valor_pegado_al_borde_avisa_si_la_cuenta_no_lo_confirma(blanco, avisa):
+    """«4.501» puede ser el comienzo de «4.501.771»: sin espacio a la derecha y sin cuenta que lo respalde, se avisa."""
+    hoja = effi(4, 1)
+    (ancho, alto), orden = hoja.imagen.size, hoja.ordenes[0]
+    solo = [c for c in cajas(hoja) if not c.texto.startswith(PLATA)]
+    neto = next(c for c in cajas(hoja) if c.texto.startswith("Total neto"))
+    solo.append(Caja("Total neto: $ 4.501", neto.x0, neto.y0, ancho - blanco, neto.y1))
+    leida = leer_listado(Vista(tuple(solo), ancho, alto, tuple(hoja.lineas), ())).ordenes[0]
+    assert ("borde" in {d.codigo for d in leida.dudas}) is avisa
+    # Pegados al borde, pero la cuenta cuadra: se aceptan sin molestar.
+    pegadas = [Caja(c.texto, c.x0, c.y0, ancho - 4, c.y1) if c.texto.startswith("Total neto") else c for c in cajas(hoja)]
+    leida = leer_listado(Vista(tuple(pegadas), ancho, alto, tuple(hoja.lineas), ())).ordenes[0]
+    assert leida.orden.neto == orden["neto"] and not leida.dudas
+
+
+@pytest.mark.parametrize("lineas", [True, False])
+def prueba_una_primera_fila_sin_su_numero_no_desaparece(lineas):
+    """El recorte le quitó el renglón de arriba, donde va el número: la fila entra igual, con alerta."""
+    for semilla in range(30):
+        hoja = effi(semilla, 3)
+        ancho, alto = hoja.imagen.size
+        corte = 30
+        quedan = [Caja(c.texto, c.x0, c.y0 - corte, c.x1, c.y1 - corte) for c in cajas(hoja) if c.y0 >= corte]
+        rayas = tuple(y - corte for y in hoja.lineas if y > corte) if lineas else ()
+        ordenes = leer_listado(Vista(tuple(quedan), ancho, alto - corte, rayas, ())).ordenes
+        assert len(ordenes) == 3 and ordenes[0].orden.numero is None and ordenes[0].dudas, semilla
+        assert [o.orden.numero for o in ordenes[1:]] == [v["numero"] for v in hoja.ordenes[1:]]
+
+
+def prueba_el_texto_de_la_pagina_por_encima_no_es_una_fila():
+    hoja = effi(2, 2)
+    ancho, alto = hoja.imagen.size
+    baja = [Caja(c.texto, c.x0, c.y0 + 60, c.x1, c.y1 + 60) for c in cajas(hoja)]
+    arriba = [Caja("Órdenes de venta", 20, 5, 180, 22), Caja("Buscar", 400, 5, 460, 22)]
+    assert len(leer_listado(Vista((*arriba, *baja), ancho, alto + 60, (), ())).ordenes) == 2
+
+
+@pytest.mark.parametrize(
+    ("leido", "avisa"), [("Wm. McIlroy", True), ("María Illán", True), ("ViIla Ríos", True), ("MARlA VILLA", False), ("Óscar lván", False)]
+)
+def prueba_una_i_junto_a_una_ele_se_avisa(leido, avisa):
+    hoja = effi(4, 1)
+    partes = [c for c in cajas(hoja) if c.texto in hoja.ordenes[0]["cliente"] and len(c.texto) > 4]
+    quedan = [c for c in cajas(hoja) if c not in partes[1:]]
+    quedan = [Caja(leido, c.x0, c.y0, c.x1, c.y1) if c == partes[0] else c for c in quedan]
+    assert ("cliente_letras" in {d.codigo for d in leer_listado(vista(hoja, quedan)).ordenes[0].dudas}) is avisa
+
+
 def prueba_un_renglon_de_totales_perdido_no_se_toma_por_cero():
     """Si el descuento existe y el lector no lo ve ni como mancha, el hueco entre renglones lo delata."""
     for semilla in range(80):
@@ -289,8 +362,11 @@ def prueba_letras_y_signos_raros_en_el_nombre_avisan():
 
 @pytest.mark.parametrize(
     ("debajo", "cierra"),
-    [("CC:", True), ("cc", True), ("C.C.", True), ("NIT:", True), ("TI:", True), ("TI", False), ("Tel:", False), ("Oc", False)],
-)
+    [
+        ("CC:", True), ("cc", True), ("C.C.", True), ("NIT:", True), ("DIE:", True), ("DlE", True), ("PEP:", True), ("TI:", True),
+        ("DIE AB12345", True), ("CCI10203040", True), ("TI", False), ("Tel:", False), ("Oc", False), ("SAS", False),
+    ],
+)  # fmt: skip
 def prueba_el_rotulo_del_documento_sin_numero_tambien_cierra_el_nombre(debajo, cierra):
     hoja = effi(4, 1)
     nombre = hoja.ordenes[0]["cliente"]
