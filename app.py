@@ -858,7 +858,8 @@ def api_equipo_quitar(req: PersonaReq, request: Request):
         return {"error": "Falta el nombre."}
     n = almacen.quitar_persona(nombre)
     _horario_cache.update(datos=None, ts=0.0)
-    return {"ok": True, "quitadas": n}
+    # Quien sale del equipo tampoco entra a Órdenes. Si vuelve, la jefa le da otra llave.
+    return {"ok": True, "quitadas": n, "llave_anulada": ordenes.salio_del_equipo(app, nombre)}
 
 
 @app.get("/api/gestion/resumen")

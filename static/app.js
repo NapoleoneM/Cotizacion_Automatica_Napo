@@ -1089,7 +1089,7 @@ async function cargarEquipo() {
       // El área es muy rotativa: quitar solo desactiva (el historial se
       // conserva) y se puede volver a activar con el mismo botón.
       const quitar = el("button", "panel-quitar", p.activa ? "✕" : "↺");
-      quitar.title = p.activa ? "Quitar del equipo" : "Volver a activar";
+      quitar.title = p.activa ? "Quitar del equipo y anular su llave de Órdenes" : "Volver a activar (para Órdenes necesita otra llave)";
       quitar.onclick = async () => {
         const ruta = p.activa ? "/api/equipo/quitar" : "/api/equipo/guardar";
         const cuerpo = p.activa

@@ -145,6 +145,12 @@ class Acceso:
             anotar(cx, t, quien, "acceso_anulado", f"persona {persona_id}")
         return True
 
+    def anular_por_nombre(self, nombre: str, quien: str) -> bool:
+        """Para cuando alguien sale del equipo. A una jefa no la toca: quedaría sin cómo volver a entrar."""
+        with self._base.conexion() as cx:
+            fila = cx.execute("SELECT id FROM personas WHERE clave = ? AND rol = 'asesor'", (clave(nombre),)).fetchone()
+        return fila is not None and self.anular(fila["id"], quien)
+
     def listar(self) -> list[dict]:
         t = self._reloj()
         with self._base.conexion() as cx:

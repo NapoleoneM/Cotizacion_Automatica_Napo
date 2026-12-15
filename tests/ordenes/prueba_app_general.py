@@ -139,3 +139,31 @@ def prueba_una_jefa_puede_anular_a_otra_jefa(jefa, servicio, calculadora):
     assert {p["nombre"]: p["yo"] for p in lista} == {"Elena": True, "Irma": False}
     assert jefa.post("/llaves/anular", {"persona": otra.persona.id}).status_code == 200
     assert otra.get("/hoja/" + HOY).status_code == 401
+
+
+def prueba_quitar_del_equipo_corta_tambien_la_llave(calculadora, servicio, jefa):
+    """Aunque el nombre se escriba distinto en cada lado. Las órdenes se quedan y volver al Equipo no revive el acceso."""
+    from core import almacen
+
+    almacen.guardar_persona("Íngrid", "Soporte", 1)
+    ingrid, beto = (Navegador(calculadora.app, servicio, n) for n in ("ingrid ", "Beto"))
+    _, sin_usar = servicio.acceso.crear_llave("Ingrid", "asesor", "x")
+    ingrid.registrar(leida())
+    r = jefa.http.post("/api/equipo/quitar", json={"nombre": "Íngrid"})
+    assert r.json() == {"ok": True, "quitadas": 1, "llave_anulada": True}
+    assert ingrid.get("/hoja/" + HOY).status_code == 401 and servicio.acceso.activar(sin_usar) is None
+    assert beto.get("/hoja/" + HOY).status_code == 200 and len(jefa.hoja()) == 1
+    jefa.http.post("/api/equipo/guardar", json={"nombre": "Íngrid", "rol": "Soporte", "turno": 1, "activa": True})
+    assert ingrid.get("/hoja/" + HOY).status_code == 401
+    jefa.http.post("/api/equipo/quitar", json={"nombre": "Íngrid"})
+
+
+def prueba_quitar_del_equipo_no_deja_por_fuera_a_una_jefa_ni_lo_puede_hacer_un_asesor(ana, jefa):
+    assert ana.http.post("/api/equipo/quitar", json={"nombre": "Elena"}).status_code == 403
+    assert jefa.http.post("/api/equipo/quitar", json={"nombre": "Elena"}).json()["llave_anulada"] is False
+    assert jefa.get("/llaves").status_code == 200
+    assert jefa.http.post("/api/equipo/quitar", json={"nombre": "Nadie Conocido"}).json() == {
+        "ok": True,
+        "quitadas": 0,
+        "llave_anulada": False,
+    }

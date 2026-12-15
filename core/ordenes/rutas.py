@@ -485,6 +485,20 @@ def _fin_de_mes(d: date) -> date:
     return date.fromordinal(siguiente.toordinal() - 1)
 
 
+# ---------- lo que el resto de la app le pide a Órdenes
+
+
+def salio_del_equipo(app: FastAPI, nombre: str) -> bool:
+    """Quitar a alguien del Equipo le corta también Órdenes (operador, 2026-12-15). Sus órdenes se conservan.
+
+    Si algo falla aquí se registra y se avisa, pero la persona sale del Equipo igual."""
+    try:
+        return app.state.ordenes.acceso.anular_por_nombre(nombre, "gestión del equipo")
+    except Exception as error:
+        log.error("no se pudo anular la llave al quitar a alguien del Equipo: %s en %s", type(error).__name__, donde(error))
+        raise
+
+
 # ---------- arranque
 
 
