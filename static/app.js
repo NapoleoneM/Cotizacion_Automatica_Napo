@@ -1095,10 +1095,15 @@ async function cargarEquipo() {
         const cuerpo = p.activa
           ? { nombre: p.nombre }
           : { nombre: p.nombre, rol: p.rol, turno: p.turno, activa: true };
-        await fetch(ruta, {
+        const r = await fetch(ruta, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify(cuerpo),
-        });
+        }).catch(() => null);
+        const d = r && r.ok ? await r.json() : { error: "No se pudo. Vuelve a intentar." };
+        // Si la llave se creó con otro nombre, sigue abierta: la jefa tiene que saberlo.
+        $("#equipo-aviso").textContent = d.error || (!p.activa ? "" : d.llave_anulada
+          ? `${p.nombre} ya no está en el equipo y su llave de Órdenes quedó anulada.`
+          : `${p.nombre} ya no está en el equipo. No encontré una llave de Órdenes con ese nombre: si la tenía con otro, anúlala en Órdenes, botón Llaves.`);
         cargarEquipo(); cargarTurnos();
       };
       it.append(quitar);

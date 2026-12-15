@@ -297,7 +297,21 @@ def prueba_el_texto_de_la_pagina_por_encima_no_es_una_fila():
 
 
 @pytest.mark.parametrize(
-    ("leido", "avisa"), [("Wm. McIlroy", True), ("María Illán", True), ("ViIla Ríos", True), ("MARlA VILLA", False), ("Óscar lván", False)]
+    ("leido", "avisa"),
+    [
+        ("Wm. McIlroy", True),
+        ("María Illán", True),
+        ("ViIla Ríos", True),
+        ("MARlA VILLA", False),
+        ("Óscar lván", False),
+        ("Sarah McIntyre", True),
+        ("Sarah Mclntyre", True),
+        ("AI Solutions SAS", True),
+        ("TecnoIdeas SAS", True),
+        ("AI SOLUTIONS", False),
+        ("MigueI Ríos", False),
+        ("Distribuciones EI Ñandú", False),
+    ],
 )
 def prueba_una_i_junto_a_una_ele_se_avisa(leido, avisa):
     hoja = effi(4, 1)
@@ -339,6 +353,7 @@ def prueba_dos_lecturas_distintas_avisan_y_no_corrigen():
         ("Óscar lván Ríos", "Óscar Iván Ríos"), ("MARlA DEL PlLAR MUÑOZ", "MARIA DEL PILAR MUÑOZ"), ("MigueI ViIla", "Miguel Villa"),
         ("Distribuciones EI Ñandú", "Distribuciones El Ñandú"), ("Gūiza", "Güiza"), ("Llanos Iriarte", "Llanos Iriarte"),
         ("Juan Pablo II", "Juan Pablo II"), ("luz elena", "luz elena"), ("INVERSIONES AI SAS", "INVERSIONES AI SAS"),
+        ("Sarah McIntyre", "Sarah McIntyre"), ("Sarah Mclntyre", "Sarah McIntyre"), ("William Mcllroy", "William McIlroy"),
     ],
 )  # fmt: skip
 def prueba_la_i_y_la_ele_se_resuelven_por_la_palabra(leido, queda):
@@ -351,6 +366,8 @@ def prueba_letras_y_signos_raros_en_el_nombre_avisan():
         ("Pe§aranda", True),
         ("Mar1a Ruiz", True),
         ("O'Neill & Cía. S.A.S.", False),
+        ("@omercial Andina", True),
+        ("Ana &imena", True),
         ("Müller", False),
     ):
         hoja = effi(4, 1)
@@ -503,3 +520,23 @@ def prueba_solo_se_parte_dentro_de_la_tabla_y_por_una_columna_de_verdad():
     assert _separar_pegadas([arriba, *tabla]) == [arriba, *tabla]
     assert [c.texto for c in _separar_pegadas([*tabla, pegada])][-2:] == ["Filtrar las órdenes por", "Cliente"]
     assert _separar_pegadas([*tabla[:2], pegada]) == [*tabla[:2], pegada]
+
+
+def prueba_sin_lineas_y_sin_la_columna_de_fechas_los_totales_dicen_donde_empieza_la_fila():
+    """Recortada por la izquierda: cada número va en el primer renglón, al lado del primero de los totales."""
+    for semilla in range(20):
+        hoja = effi(semilla, 3, lineas=False)
+        sin_fecha = [c for c in cajas(hoja) if c.x0 > 200]
+        ordenes = leer_listado(vista(hoja, sin_fecha, lineas=False)).ordenes
+        assert [(o.orden.numero, o.orden.cliente, o.orden.neto) for o in ordenes] == [
+            (v["numero"], v["cliente"], v["neto"]) for v in hoja.ordenes
+        ]
+        assert not any(d.codigo == "fila_insegura" for o in ordenes for d in o.dudas), semilla
+
+
+def prueba_la_fecha_se_encuentra_aunque_su_titulo_sea_otro():
+    for semilla in range(10):
+        hoja = effi(semilla, 2, encabezado=True)
+        otras = [Caja("Registro", c.x0, c.y0, c.x1, c.y1) if c.texto == "Fechas" else c for c in cajas(hoja)]
+        ordenes = leer_listado(vista(hoja, otras)).ordenes
+        assert [(o.orden.fecha, o.orden.hora) for o in ordenes] == [(v["fecha"], v["hora"]) for v in hoja.ordenes], semilla

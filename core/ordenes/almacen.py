@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from .acceso import Persona, anotar
+from .acceso import VIDA_SIN_USO, Persona, anotar
 from .base import Base
 from .dominio.modelos import CAMPOS_DINERO, Alerta, Estado, Fila, Moneda, Orden
 from .tiempo import ahora, primer_dia_guardado
@@ -126,10 +126,9 @@ class Almacen:
         with self._base.escritura() as cx:
             borradas = cx.execute("DELETE FROM ordenes WHERE dia < ?", (primer_dia_guardado(t.date()).isoformat(),)).rowcount
             cx.execute("DELETE FROM envios WHERE creado_el < ?", ((t - VIDA_ENVIO).isoformat(),))
-            limite = (t - VIDA_BITACORA).isoformat()
-            cx.execute("DELETE FROM bitacora WHERE cuando < ?", (limite,))
-            cx.execute("DELETE FROM llaves WHERE creada_el < ?", (limite,))
-            cx.execute("DELETE FROM equipos WHERE visto_el < ?", (limite,))
+            cx.execute("DELETE FROM bitacora WHERE cuando < ?", ((t - VIDA_BITACORA).isoformat(),))
+            cx.execute("DELETE FROM llaves WHERE vence_el < ?", (t.isoformat(),))
+            cx.execute("DELETE FROM equipos WHERE visto_el < ?", ((t - VIDA_SIN_USO).isoformat(),))
             if borradas:
                 anotar(cx, t, "sistema", "purga", f"{borradas} órdenes")
         if borradas:
@@ -171,7 +170,8 @@ _LEER = "SELECT o.*, p.nombre AS asesor FROM ordenes o JOIN personas p ON p.id =
 
 
 def _hay_una_parecida(cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila, ultima: int) -> bool:
-    """Una fila cortada llega sin número. Si la misma captura se pasa otra vez, no se suma dos veces.
+    """Una fila cortada llega sin número. Si la misma captura se pasa otra vez, no se suma dos veces, aunque a la primera
+    ya le hayan escrito el número.
 
     Es la misma si coinciden todos estos datos y entre ellos está la hora, o la fecha con el cliente: solo con los
     valores podrían ser dos órdenes distintas. Las del mismo envío no se comparan entre sí: son filas distintas."""
@@ -180,7 +180,7 @@ def _hay_una_parecida(cx: sqlite3.Connection, persona: Persona, dia: date, fila:
     if datos["neto"] is None or not (datos["hora"] or (datos["fecha"] and datos["cliente"])):
         return False
     iguales = " AND ".join(f"{c} IS ?" for c in datos)
-    buscar = f"SELECT 1 FROM ordenes WHERE id <= ? AND numero IS NULL AND persona_id = ? AND dia = ? AND {iguales}"
+    buscar = f"SELECT 1 FROM ordenes WHERE id <= ? AND persona_id = ? AND dia = ? AND {iguales}"
     return cx.execute(buscar, (ultima, persona.id, dia.isoformat(), *datos.values())).fetchone() is not None
 
 

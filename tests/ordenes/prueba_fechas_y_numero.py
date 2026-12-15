@@ -3,7 +3,7 @@ from datetime import date, time
 import pytest
 
 from core.ordenes.dominio.fechas import dias_del_mes, fecha_larga, leer_fecha, leer_hora, nombre_libro, nombre_pestana
-from core.ordenes.dominio.numero import es_numero, leer_numero, parece_numero
+from core.ordenes.dominio.numero import donde_termina, es_numero, leer_numero, parece_numero
 
 
 @pytest.mark.parametrize(
@@ -42,6 +42,12 @@ def prueba_numero_bien_leido(texto):
 def prueba_numero_dudoso_no_se_adivina_pero_la_fila_existe(texto):
     assert leer_numero(texto) is None
     assert parece_numero(texto)
+
+
+def prueba_el_numero_pegado_al_nombre_sigue_siendo_una_fila():
+    for pegado in ("ORA-272190Sarah McIntyre", "ORA-272190Óscar Ríos", "ORA-272190 Sarah McIntyre"):
+        assert parece_numero(pegado) and pegado[: donde_termina(pegado)] == "ORA-272190", pegado
+    assert donde_termina("ORA-272190") is None and donde_termina("ORA-272190l") is None
 
 
 def prueba_numero_valido():

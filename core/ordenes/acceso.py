@@ -18,8 +18,9 @@ from .base import Base
 from .dominio.estados import nombre_operador
 from .tiempo import ahora
 
-VIDA_LLAVE = timedelta(days=3)  # para usarla la primera vez
-VIDA_SIN_USO = timedelta(days=90)  # un equipo que nadie usa en tres meses vuelve a pedir llave
+# 180 días las dos (operador, 2026-12-15): repartir llaves a cada rato es una molestia. Anular sigue siendo inmediato.
+VIDA_LLAVE = timedelta(days=180)  # para usarla la primera vez
+VIDA_SIN_USO = timedelta(days=180)  # un equipo que nadie usa en ese tiempo vuelve a pedir llave; cada entrada lo renueva
 _FORMA = re.compile(r"[A-Za-z0-9_-]{43}")
 
 

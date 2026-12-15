@@ -67,8 +67,11 @@ def prueba_dos_a_la_vez_con_la_misma_llave_entra_uno(llaves):
 
 def prueba_la_llave_sin_usar_vence(llaves, reloj):
     _, llave = llaves.crear_llave("Ana", "asesor", "x")
+    reloj.t += VIDA_LLAVE - timedelta(seconds=1)
+    _, otra = llaves.crear_llave("Beto", "asesor", "x")
+    assert llaves.activar(llave)
     reloj.t += VIDA_LLAVE
-    assert llaves.activar(llave) is None
+    assert llaves.activar(otra) is None
 
 
 def prueba_una_llave_nueva_anula_la_anterior_sin_usar_y_no_los_equipos(llaves):
@@ -353,7 +356,7 @@ def prueba_el_servicio_seguro_arma_la_cookie_con_prefijo_host_y_ruta_raiz(calcul
 
 
 def prueba_el_tiempo_de_vida_no_depende_del_navegador():
-    assert acceso.VIDA_SIN_USO.days == 90 and acceso.VIDA_LLAVE.days == 3
+    assert acceso.VIDA_SIN_USO.days == 180 and acceso.VIDA_LLAVE.days == 180
 
 
 def prueba_el_nombre_de_una_persona_llega_hasta_cuarenta_letras(llaves):

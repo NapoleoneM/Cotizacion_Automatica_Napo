@@ -373,7 +373,7 @@ def prueba_la_bitacora_cuenta_las_nuevas_y_las_repetidas(ana, servicio):
 
 
 def prueba_la_purga_respeta_cada_plazo_y_borra_lo_viejo(ana, servicio):
-    """Envíos a los 2 días; bitácora, llaves y equipos a los 180. Un plazo al revés borraría todo o nada."""
+    """Envíos a los 2 días; bitácora, llaves vencidas y equipos sin uso a los 180. Un plazo al revés borraría todo o nada."""
     ana.registrar()
     base = tiempo.ahora()
 
@@ -443,6 +443,10 @@ def prueba_una_fila_sin_numero_no_se_duplica_al_repetir_la_captura(ana, jefa):
     # Solo con los valores no se sabe si es la misma: entran las dos. Y las de un mismo envío son filas distintas.
     solo_valores = leida(None, fecha=None, hora=None, cliente=None)
     assert [ana.registrar(solo_valores).json()["resultado"][0]["que"] for _ in range(2)] == ["nueva", "nueva"]
+    # Le escribieron el número en la hoja y vuelven a pasar la misma captura: sigue siendo la misma orden.
+    mia = next(o for o in ana.hoja() if o["campos"]["hora"] == "10:20:30")
+    assert ana.post(f"/{mia['id']}/editar", {"campo": "numero", "valor": "ORA-123456", "version": mia["version"]}).status_code == 200
+    assert ana.registrar(cortada).json()["resultado"][0]["que"] == "parecida"
     gemela = leida(None, hora="08:00:00")
     assert [r["que"] for r in ana.registrar(gemela, gemela).json()["resultado"]] == ["nueva", "nueva"]
 

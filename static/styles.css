@@ -226,6 +226,8 @@ button:disabled { opacity: .55; cursor: default; }
 .panel-sec { margin-bottom: 12px; }
 .panel-sec-tit { font-weight: 700; margin: 0 4px 5px; cursor: default; }
 details.panel-sec > summary { cursor: pointer; list-style: revert; }
+.panel-aviso { margin: 4px; font-size: 13px; line-height: 18px; color: var(--texto-suave); }
+.panel-aviso:empty { display: none; }
 .panel-sec-tit.amarillo { color: var(--aviso-texto); }
 .panel-sec-tit.verde { color: var(--exito-texto); }
 .panel-sec-tit.gris { color: var(--texto-suave); }

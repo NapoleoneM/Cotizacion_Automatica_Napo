@@ -7,7 +7,7 @@ import re
 NUMERO = re.compile(r"ORA-\d{6}")
 # El lector confunde la O de ORA con un cero, y la raya con otras rayas o con nada.
 _LEIDO = re.compile(r"(?<![A-Za-z0-9])[O0o]RA\s?[-–—_.:]?\s?([0-9OoIl|]{6})(?![A-Za-z0-9])")
-_PARECIDO = re.compile(r"(?<![A-Za-z0-9])[O0o]RA\s?[-–—_.:]?\s?[A-Za-z0-9|]{3,9}(?![A-Za-z0-9])")
+_PARECIDO = re.compile(r"(?<![A-Za-z0-9])[O0o]RA\s?[-–—_.:]?\s?(?:\d{6}(?=[^\W\d_])|[A-Za-z0-9|]{3,9}(?![A-Za-z0-9]))")
 
 
 def leer_numero(texto: str) -> str | None:

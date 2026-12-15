@@ -479,8 +479,14 @@ _CONSONANTE = "bcdfghjkmnñpqrstvwxyz"
 _MAY, _MIN = "A-ZÁÉÍÓÚÜÑ", "a-záéíóúüñ"
 # El motor conoce 50 idiomas. La «ū» no existe en español y solo puede ser «ü»; lo demás no se adivina, se avisa.
 _SIGNOS = str.maketrans("ūŪ", "üÜ")
-_RAROS = re.compile(r"[^\w\s.,;:&'’´`\-/()#°ºª+*@\"]|_")
+# Un «&» une dos palabras y un «@» va por dentro de un correo: al comienzo de una palabra son una letra mal leída.
+_RAROS = re.compile(r"[^\w\s.,;:&'’´`\-/()#°ºª+*@\"]|_|(?:^|\s)[&@](?=\w)")
 _COMUNES = re.compile(r"[a-zA-ZáéíóúüñÁÉÍÓÚÜÑçÇàèìòùâêîôûäëïöãõÀÈÌÒÙÂÊÎÔÛÄËÏÖÃÕ0-9\s]")
+
+
+# «McIntyre», «TecnoIdeas», «McIlroy» o «ViIla»: en medio de la palabra no alcanza para saberlo, y se dice.
+_LETRA_DUDOSA = re.compile(rf"Il|lI|[{_MIN}]I[{_MIN}]|\bMcl")
+_HAY_MINUSCULA = re.compile(rf"[{_MIN}]")
 
 
 def _ortografia(nombre: str) -> str:
@@ -494,7 +500,8 @@ def _ortografia(nombre: str) -> str:
     nombre = re.sub(rf"\bl(?=[{_CONSONANTE}])", "I", nombre)
     nombre = re.sub(rf"(?<=[{_MAY}])l(?=[{_MAY}])|(?<=[{_MAY}]{{2}})l\b", "I", nombre)
     nombre = re.sub(rf"(?<=[{_MIN}])I(?=[{_MIN}]|\b)", "l", nombre)
-    if re.search(rf"[{_MIN}]", nombre):
+    nombre = re.sub(r"\bMcl", "McI", nombre)  # después de «Mc» va una mayúscula: «McIntyre»
+    if _HAY_MINUSCULA.search(nombre):
         nombre = re.sub(r"\b([EA])I\b", r"\1l", nombre)
     return nombre
 
@@ -546,7 +553,7 @@ def _cliente(cajas: list[Caja], hallazgos: _Hallazgos, anclas: list[Caja]) -> No
         hallazgos.dudar("cliente_mezclado", "cliente")
     if _letras_raras(limpio):
         hallazgos.dudar("cliente_raro", "cliente")
-    if re.search(r"Il|lI", junta.texto):  # «McIlroy» o «ViIla»: aquí la palabra no alcanza para saberlo
+    if _LETRA_DUDOSA.search(junta.texto) or (_HAY_MINUSCULA.search(limpio) and re.search(r"\bAI\b", junta.texto)):
         hallazgos.dudar("cliente_letras", "cliente")
     if not termina:
         hallazgos.dudar("cliente_solo", "cliente")

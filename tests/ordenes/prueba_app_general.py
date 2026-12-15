@@ -185,3 +185,8 @@ def prueba_un_post_nacido_en_otra_pagina_no_hace_nada(web, sitio):
         assert web.post(ruta, json={}, headers={"Sec-Fetch-Site": sitio}).status_code == 403, ruta
     assert web.get("/api/equipo").status_code == 200  # la sesión sigue
     assert web.post("/api/salir", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+
+
+def prueba_un_navegador_sin_activar_lo_dice_y_no_recibe_nada_mas(web):
+    r = web.get("/api/ordenes/sesion", headers={"X-Ordenes": "1", "Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 200 and r.json() == {"activo": False} and "set-cookie" not in r.headers

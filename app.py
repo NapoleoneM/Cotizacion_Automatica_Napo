@@ -189,7 +189,7 @@ async def _cabeceras_de_seguridad(request: Request, call_next):
         # Los archivos y líneas bastan para encontrar el fallo. El mensaje no se
         # escribe: puede traer datos de una persona.
         log.error("Error en %s: %s\n%s", request.url.path, type(error).__name__, "".join(traceback.format_tb(error.__traceback__)))
-        respuesta = JSONResponse({"error": "Algo falló. Intente de nuevo."}, status_code=500)
+        respuesta = JSONResponse({"error": "Algo falló. Vuelve a intentar."}, status_code=500)
     respuesta.headers.update(_CABECERAS)
     if request.url.path.startswith("/api/"):
         respuesta.headers.setdefault("Cache-Control", "no-store")

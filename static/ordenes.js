@@ -490,17 +490,20 @@
       e.textContent = ""; if (!i.value.trim()) { i.focus(); return; }
       try {
         const r = await pedir("/llaves/crear", { json: { nombre: i.value.trim() } }), k = el("div", "o-clave"), cod = el("code", "", r.llave); i.value = "";
-        k.append(el("b", "", `Llave de ${r.nombre}`), cod, el("span", "o-sub", "Cópiala y entrégasela ahora: no se vuelve a mostrar. Sirve una sola vez y vence en 3 días."),
+        k.append(el("b", "", `Llave de ${r.nombre}`), cod, el("span", "o-sub", "Cópiala y entrégasela ahora: no se vuelve a mostrar. Se usa una sola vez y dura 180 días sin estrenar."),
           boton("oro", "copiar", "Copiar llave", async b => { const ok = await copiarAlPortapapeles(r.llave); b.textContent = ok ? "Copiada" : "Selecciónala y cópiala"; }));
         clave.replaceChildren(k); await pintarLista();
       } catch (x) { e.textContent = x.message; }
     });
     f.onsubmit = ev => { ev.preventDefault(); crear.click(); }; f.append(c, crear);
+    // Quitar a alguien del Equipo le anula la llave solo si los nombres son iguales: si no, aquí se ve.
+    const plano = s => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim().replace(/\s+/g, " "), delEquipo = new Set([...sug.children].map(o => plano(o.value)));
     const pintarLista = async () => {
       const { personas } = await pedir("/llaves");
       lista.replaceChildren(...personas.map(p => {
         const r = el("div", "o-persona"), t = el("div"), dice = [p.rol === "jefa" ? "Jefa" : "Asesor", p.equipos ? `${p.equipos === 1 ? "1 equipo activo" : p.equipos + " equipos activos"}` : "sin equipos activos"];
         if (p.llave_vence) dice.push(`llave sin usar, vence el ${diaLargo(p.llave_vence.slice(0, 10))}`);
+        if (p.rol !== "jefa" && (p.equipos || p.llave_vence) && !delEquipo.has(plano(p.nombre))) dice.push("ese nombre no está en el Equipo");
         t.append(el("b", "", p.nombre), el("span", "o-sub", dice.join(" · "))); r.append(t);
         if (!p.yo && (p.equipos || p.llave_vence)) r.append(boton("", "", "Anular", async () => {
           if (!await preguntar(`¿Anulo el acceso de ${p.nombre}?`, "Sus equipos dejan de entrar de inmediato. Sus órdenes se conservan.", null, "Anular", "peligro")) return;

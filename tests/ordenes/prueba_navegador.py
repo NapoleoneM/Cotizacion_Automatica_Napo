@@ -539,6 +539,12 @@ def prueba_anular_el_acceso_saca_a_la_persona(abrir, pila):
     jefa.get_by_role("button", name="Crear llave").click()
     llave = jefa.locator(".o-clave code").inner_text()
     assert re.fullmatch(r"[\w-]{43}", llave)
+    # Con un nombre que no está en el Equipo, quitarlo de allá no le cortaría la llave: aquí se avisa. «marta» sí está.
+    expect(jefa.locator(".o-persona", has_text="Rocío")).to_contain_text("ese nombre no está en el Equipo")
+    jefa.get_by_placeholder("Nombre del asesor").fill("marta")
+    jefa.get_by_role("button", name="Crear llave").click()
+    expect(jefa.locator(".o-persona", has_text=re.compile("^marta", re.I))).to_contain_text("llave sin usar")
+    expect(jefa.locator(".o-persona", has_text=re.compile("^marta", re.I))).not_to_contain_text("no está en el Equipo")
     asesora = abrir(llave=llave)
     assert asesora.get_by_role("button", name="Llaves").count() == 0
     jefa.locator(".o-persona", has_text="Rocío").get_by_role("button", name="Anular").click()
@@ -546,6 +552,21 @@ def prueba_anular_el_acceso_saca_a_la_persona(abrir, pila):
     expect(jefa.locator(".o-persona", has_text="Rocío").get_by_role("button")).to_have_count(0)
     asesora.locator(".o-cab select").first.select_option(index=0)
     expect(asesora.locator("#o-llave")).to_be_visible()
+
+
+def prueba_quitar_del_equipo_dice_que_paso_con_la_llave(pila, chromium):
+    """Si la llave se creó con otro nombre sigue abierta, y la jefa tiene que saberlo (revisor final, 2026-12-15)."""
+    contexto = chromium.new_context(viewport={"width": 1366, "height": 768}, reduced_motion="reduce")
+    g = contexto.new_page()
+    entrar(g, pila.url, "9173")
+    identificarse(g)
+    for nombre, en_la_llave, dice in (("Zulma", "ZULMA", "quedó anulada"), ("Yamile", "Yamile Torres", "No encontré una llave")):
+        assert pila.cliente("Elena").post("/api/ordenes/llaves/crear", json={"nombre": en_la_llave}).status_code == 200
+        g.fill("#per-nombre", nombre)
+        g.click("#per-guardar")
+        g.locator("#lista-equipo .panel-item", has_text=nombre).locator(".panel-quitar").click()
+        expect(g.locator("#equipo-aviso")).to_contain_text(dice)
+    contexto.close()
 
 
 def prueba_al_vencer_el_pin_no_queda_ningun_cliente_en_la_pagina(abrir, tmp_path):
