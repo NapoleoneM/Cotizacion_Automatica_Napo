@@ -67,6 +67,7 @@ def _orden(leida) -> dict:
 
 
 def atender(conexion: socket.socket, lector) -> None:
+    from .errores import donde
     from .lectura.imagen import MAX_BYTES, ImagenInvalida
 
     conexion.settimeout(ESPERA_DATOS)
@@ -89,11 +90,7 @@ def atender(conexion: socket.socket, lector) -> None:
         log.info("captura rechazada")
     except Exception as error:
         # El mensaje de la excepción podría traer un pedazo de lo leído: solo se registra su tipo y el lugar.
-        lugar = error.__traceback__
-        while lugar and lugar.tb_next:
-            lugar = lugar.tb_next
-        donde = f"{Path(lugar.tb_frame.f_code.co_filename).name}:{lugar.tb_lineno}" if lugar else "?"
-        log.error("fallo al leer: %s en %s", type(error).__name__, donde)
+        log.error("fallo al leer: %s en %s", type(error).__name__, donde(error))
         respuesta = {"fallo": True}
     finally:
         faulthandler.cancel_dump_traceback_later()
@@ -128,7 +125,7 @@ def revisar() -> bool:
 def main() -> None:
     if "--revisar" in sys.argv:
         raise SystemExit(0 if revisar() else 1)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%Y-%m-%dT%H:%M:%S%z")
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # si se cae, no deja la memoria escrita en disco
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     from .lectura.ocr import Lector

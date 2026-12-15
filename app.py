@@ -15,6 +15,7 @@ import time
 import hmac
 import secrets
 import logging
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -37,7 +38,8 @@ from core.turnos import (
 from core import almacen
 from core.ordenes import rutas as ordenes
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
+                    datefmt="%Y-%m-%dT%H:%M:%S%z")
 log = logging.getLogger("calculadora_napo")
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -86,7 +88,9 @@ PIN = os.environ.get("APP_PIN", "").strip()
 # Si no se configura, nadie puede entrar como jefa (la vista queda deshabilitada).
 PIN_JEFA = os.environ.get("APP_PIN_JEFA", "").strip()
 COOKIE_SECURE = os.environ.get("PIN_COOKIE_SECURE", "1") != "0"  # 0 solo para dev local en http
-NOMBRE_COOKIE = "sesion"
+# Con el prefijo __Host- ninguna otra app de *.napoleonejoyas.tech puede plantar esta
+# cookie. El navegador solo lo acepta con https.
+NOMBRE_COOKIE = "__Host-sesion" if COOKIE_SECURE else "sesion"
 _TTL_SESION = 7 * 24 * 3600      # la sesión dura 7 días
 _GRACIA = 2                      # fallos sin penalización (errores de dedo)
 _ESPERA_BASE = 5                 # seg del primer bloqueo
@@ -106,16 +110,7 @@ _CABECERAS = {
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), display-capture=()",
 }
 if COOKIE_SECURE:
-    _CABECERAS["Strict-Transport-Security"] = "max-age=31536000"
-
-
-@app.middleware("http")
-async def _cabeceras_de_seguridad(request: Request, call_next):
-    respuesta = await call_next(request)
-    respuesta.headers.update(_CABECERAS)
-    if request.url.path.startswith("/api/"):
-        respuesta.headers.setdefault("Cache-Control", "no-store")
-    return respuesta
+    _CABECERAS["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
 
 # Rutas de la API que NO exigen sesión (todo lo demás bajo /api/ sí).
@@ -132,10 +127,11 @@ _intentos = {}   # ip -> {"fails": int, "hasta": time.monotonic hasta el que est
 def _ip_cliente(request):
     """IP real del visitante. Detrás de Traefik, request.client es la IP del
     proxy (una sola para todos), así que se usa X-Forwarded-For para no
-    bloquear a todos por culpa de uno."""
+    bloquear a todos por culpa de uno. Vale el último valor, que es el que
+    agrega Traefik; los de antes los puede escribir quien hace la petición."""
     xff = request.headers.get("x-forwarded-for")
     if xff:
-        return xff.split(",")[0].strip()
+        return xff.split(",")[-1].strip()
     return request.client.host if request.client else "desconocido"
 
 
@@ -178,6 +174,23 @@ async def _gate_pin(request: Request, call_next):
         if not _sesion_valida(request):
             return JSONResponse({"error": "No autorizado.", "requiere_pin": True}, status_code=401)
     return await call_next(request)
+
+
+# Se registra después de la puerta del PIN para quedar por fuera: así el 401 de la
+# puerta y cualquier error también salen con sus cabeceras.
+@app.middleware("http")
+async def _cabeceras_de_seguridad(request: Request, call_next):
+    try:
+        respuesta = await call_next(request)
+    except Exception as error:
+        # Los archivos y líneas bastan para encontrar el fallo. El mensaje no se
+        # escribe: puede traer datos de una persona.
+        log.error("Error en %s: %s\n%s", request.url.path, type(error).__name__, "".join(traceback.format_tb(error.__traceback__)))
+        respuesta = JSONResponse({"error": "Algo falló. Intente de nuevo."}, status_code=500)
+    respuesta.headers.update(_CABECERAS)
+    if request.url.path.startswith("/api/"):
+        respuesta.headers.setdefault("Cache-Control", "no-store")
+    return respuesta
 
 
 class AccesoReq(BaseModel):
@@ -223,6 +236,7 @@ def api_acceso(req: AccesoReq, request: Request):
 
     if rol:
         _intentos.pop(ip, None)
+        _sesiones.pop(request.cookies.get(NOMBRE_COOKIE), None)   # la anterior de este navegador deja de servir
         token = _nueva_sesion(rol)
         resp = JSONResponse({"ok": True, "rol": rol})
         resp.set_cookie(
@@ -252,7 +266,7 @@ def api_salir(request: Request):
     if token:
         _sesiones.pop(token, None)
     resp = JSONResponse({"ok": True})
-    resp.delete_cookie(NOMBRE_COOKIE)
+    resp.delete_cookie(NOMBRE_COOKIE, secure=COOKIE_SECURE, httponly=True, samesite="lax")
     return resp
 
 
@@ -638,6 +652,9 @@ class EstadoReq(BaseModel):
     estado: str = Field("en_chat", max_length=20)
 
 
+_HORA_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
 class NovedadReq(BaseModel):
     nombre: str = Field("", max_length=40)
     tipo: str = Field("Ausencia", max_length=30)
@@ -728,10 +745,12 @@ def api_turnos_novedad(req: NovedadReq):
     nombre = _limpiar_nombre(req.nombre)
     if not nombre:
         return {"error": "Falta el nombre."}
+    if req.tipo not in almacen.TIPOS_NOVEDAD or not all(_HORA_RE.fullmatch(h) for h in (req.desde, req.hasta) if h):
+        return {"error": "Esa novedad no es válida."}
     nov = almacen.reportar_novedad(nombre, req.tipo, req.nota,
                                    _limpiar_nombre(req.reportado_por),
                                    req.desde, req.hasta)
-    log.info("Novedad: %s / %s", nov["nombre"], nov["tipo"])
+    log.info("Novedad registrada (%s)", nov["id"])     # sin nombre ni motivo: una incapacidad es un dato de salud
     return {"ok": True, "novedad": nov}
 
 
@@ -764,7 +783,7 @@ def api_turnos_ajuste(req: AjusteReq):
                                   req.nota, _limpiar_nombre(req.autor))
     if not aj:
         return {"error": "Ajuste no válido."}
-    log.info("Ajuste del día: %s → %s", aj["nombre"], aj["etiqueta"])
+    log.info("Ajuste del día registrado")
     return {"ok": True, "ajuste": aj}
 
 
@@ -786,6 +805,7 @@ def _solo_jefa(request):
     """None si puede pasar; si no, la respuesta 403 a devolver."""
     if _es_jefa(request):
         return None
+    log.warning("Gestión negada en %s desde %s", request.url.path, _ip_cliente(request))
     return JSONResponse({"error": "Solo la jefa de ventas puede ver esto."}, status_code=403)
 
 

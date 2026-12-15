@@ -96,6 +96,10 @@ def _init():
     if _iniciada:
         return
     os.makedirs(_DIR_DATOS, exist_ok=True)
+    # Hay incapacidades y citas médicas: el archivo solo lo abre el usuario de la
+    # app. El -wal y el -shm heredan estos permisos.
+    os.close(os.open(_BD, os.O_CREAT | os.O_RDWR, 0o600))
+    os.chmod(_BD, 0o600)
     cx = sqlite3.connect(_BD, timeout=10)
     try:
         cx.executescript("""

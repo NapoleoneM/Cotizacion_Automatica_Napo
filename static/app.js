@@ -1220,7 +1220,7 @@ function iniciarPanelTurnos() {
 
   // Salir: sin esto, quien entró con un PIN no podía cambiar de rol en 7 días.
   $("#btn-salir").onclick = async () => {
-    await fetch("/api/salir", { method: "POST" });
+    await fetch("/api/salir", { method: "POST" }).catch(() => {});   // sin red también se limpia la pantalla
     localStorage.removeItem(YO_KEY);
     location.reload();
   };

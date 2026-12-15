@@ -64,7 +64,7 @@
     } catch { throw new Rechazo(0, { error: "Sin conexión con el servidor. Vuelve a intentar." }); }
     if (r.ok) return blob ? r.blob() : r.json();
     const d = await r.json().catch(() => ({}));
-    if (r.status === 401 && d.requiere_pin) mostrarGate();
+    if (r.status === 401 && d.requiere_pin) mostrarGate();   // y la vista se vacía: ver «cuándo se actualiza»
     if (r.status === 401 && d.requiere_llave) { yo = null; soltarLectura(); pintar(); }
     throw new Rechazo(r.status, d);
   }
@@ -101,16 +101,22 @@
 
   // ---------- la página
   function pintar() {
+    if (!gate.hidden) { VISTA.replaceChildren(); return; }     // con la pantalla del PIN puesta no se dibuja nada detrás
     if (!yo) { VISTA.replaceChildren(pantallaLlave()); return; }
     const arriba = el("div"); arriba.id = "o-arriba"; const abajo = el("div"); abajo.id = "o-abajo";
     VISTA.replaceChildren(cabecera(), arriba, abajo); pintarArriba(); pintarHoja();
   }
   function cabecera() {
     const c = el("div", "o-cab"), t = el("div"), m = el("div", "o-mandos");
-    t.append(el("h2", "", "Órdenes"), el("p", "o-sub", yo.jefa ? "Las de todo el equipo" : `Las que registra ${yo.nombre}`));
+    const sub = el("p", "o-sub", `${yo.jefa ? "Las de todo el equipo" : "Las que registra " + yo.nombre} · `), fuera = el("button", "o-enlace", "Desactivar este equipo");
+    fuera.type = "button"; fuera.onclick = desactivar; sub.append(fuera); t.append(el("h2", "", "Órdenes"), sub);
     m.append(selectorFecha(), boton("", "baja", "Libro del mes", () => descargar(dia.slice(0, 7))));
     if (yo.jefa) m.append(boton("", "llave", "Llaves", abrirLlaves));
     c.append(t, m); return c;
+  }
+  async function desactivar() {
+    if (!await preguntar("¿Desactivo Órdenes en este equipo?", "Úsalo si el computador es compartido o lo vas a entregar. Para volver a entrar aquí te hará falta otra llave.", null, "Desactivar", "peligro")) return;
+    try { await pedir("/desactivar", { json: {} }); yo = null; soltarLectura(); pintar(); } catch (e) { avisar(e.message); }
   }
   function selectorFecha() {
     const caja = el("div", "o-fecha"), [a, m, d] = dia.split("-").map(Number), [a0, m0] = yo.desde.split("-").map(Number), [a1, m1, d1] = yo.hoy.split("-").map(Number);
@@ -425,7 +431,7 @@
         const r = el("div", "o-persona"), t = el("div"), dice = [p.rol === "jefa" ? "Jefa" : "Asesor", p.equipos ? `${p.equipos === 1 ? "1 equipo activo" : p.equipos + " equipos activos"}` : "sin equipos activos"];
         if (p.llave_vence) dice.push(`llave sin usar, vence el ${diaLargo(p.llave_vence.slice(0, 10))}`);
         t.append(el("b", "", p.nombre), el("span", "o-sub", dice.join(" · "))); r.append(t);
-        if (p.rol !== "jefa" && (p.equipos || p.llave_vence)) r.append(boton("", "", "Anular", async () => {
+        if (!p.yo && (p.equipos || p.llave_vence)) r.append(boton("", "", "Anular", async () => {
           if (!await preguntar(`¿Anulo el acceso de ${p.nombre}?`, "Sus equipos dejan de entrar de inmediato. Sus órdenes se conservan.", null, "Anular", "peligro")) return;
           try { await pedir("/llaves/anular", { json: { persona: p.id } }); await pintarLista(); } catch (x) { e.textContent = x.message; }
         }));
@@ -439,6 +445,13 @@
   // ---------- cuándo se actualiza
   let abierta = false;
   new MutationObserver(() => { const ahora = activa(); if (ahora && !abierta) entrar(); abierta = ahora; }).observe($("#app-principal"), { attributes: true, subtree: true, attributeFilter: ["class"] });
+  // Si vence el PIN, detrás de la pantalla del PIN no queda ni un cliente escrito en la página.
+  new MutationObserver(() => {
+    if (gate.hidden) return;
+    if (leyendo) cancelarLectura();
+    soltarLectura(); document.querySelectorAll("dialog[open]").forEach(d => d.close()); yo = null; nota = null; hoja = { ordenes: [], dias: [] }; abierta = false; VISTA.replaceChildren();
+  }).observe(gate, { attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(() => { if (gate.hidden && activa() && !abierta) { abierta = true; entrar(); } }).observe(gate, { attributes: true, attributeFilter: ["hidden"] });
   const ocupado = () => document.querySelector("dialog[open]") || document.activeElement?.isContentEditable;
   async function refrescar() {
     if (!activa() || !yo || document.hidden || ocupado()) return;

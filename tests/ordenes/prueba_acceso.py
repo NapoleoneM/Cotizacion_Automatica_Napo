@@ -166,6 +166,7 @@ RUTAS = [
     ("post", "/{id}/editar", {"version": 1, "campo": "cliente", "valor": "Otro Nombre"}, (401, 401, 200, 404, 200)),
     ("post", "/{id}/estado", {"version": 1, "revisado": True}, (401, 401, 200, 404, 200)),
     ("post", "/{id}/borrar", {"version": 1}, (401, 401, 200, 404, 200)),
+    ("post", "/desactivar", {}, (401, 401, 200, 200, 200)),
 ]
 
 
@@ -326,5 +327,41 @@ def prueba_la_cookie_en_el_servidor_lleva_todas_sus_defensas(calculadora, servic
     assert n.post("/activar", {"llave": llave}, Origin="http://calculadora.test").status_code == 403  # sin cifrar, no
 
 
+def prueba_el_servicio_seguro_arma_la_cookie_con_prefijo_host_y_ruta_raiz(calculadora, servicio, tmp_path):
+    """El nombre y la ruta salen de `Servicio`, no de la prueba. `__Host-` exige Path=/ exacto: «path=/api» no vale."""
+    from core.ordenes.rutas import Servicio
+
+    seguro = Servicio(tmp_path / "seguro", tmp_path / "s.sock", calculadora._ip_cliente, segura=True)
+    assert seguro.cookie == "__Host-ordenes" and servicio.cookie == "ordenes_dev"
+    calculadora.app.state.ordenes, seguro.bucle = seguro, servicio.bucle
+    n = Navegador(calculadora.app, seguro)
+    n.http.base_url = "https://calculadora.test"
+    _, llave = seguro.acceso.crear_llave("Ana", "asesor", "x")
+    partes = [
+        p.strip() for p in n.post("/activar", {"llave": llave}, Origin="https://calculadora.test").headers["set-cookie"].lower().split(";")
+    ]
+    assert partes[0].startswith("__host-ordenes=") and "path=/" in partes
+
+
 def prueba_el_tiempo_de_vida_no_depende_del_navegador():
     assert acceso.VIDA_SIN_USO.days == 90 and acceso.VIDA_LLAVE.days == 3
+
+
+def prueba_el_nombre_de_una_persona_llega_hasta_cuarenta_letras(llaves):
+    assert llaves.crear_llave("a" * 40, "asesor", "x")[0].nombre == "a" * 40
+    with pytest.raises(NombreInvalido):
+        llaves.crear_llave("a" * 41, "asesor", "x")
+
+
+def prueba_el_ultimo_uso_se_renueva_pasada_una_hora_y_no_antes(llaves, reloj):
+    _, llave = llaves.crear_llave("Ana", "asesor", "x")
+    _, equipo = llaves.activar(llave)
+    inicio = reloj.t
+
+    def visto():
+        return llaves.listar()[0]["visto_el"]
+
+    for minutos, esperado in ((59, inicio), (60, inicio), (90, inicio + timedelta(minutes=90))):
+        reloj.t = inicio + timedelta(minutes=minutos)
+        assert llaves.quien(equipo)
+        assert visto() == esperado.isoformat(), minutos

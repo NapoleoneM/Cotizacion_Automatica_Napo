@@ -7,6 +7,7 @@ x-contenedor: &contenedor
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  ulimits: { core: 0 }     # si un proceso se cae, no deja su memoria escrita en disco
   logging:
     driver: json-file
     options: { max-size: "10m", max-file: "3" }
@@ -83,7 +84,8 @@ services:
     cpus: 1
     cpu_shares: 256
     pids_limit: 64
-    ulimits: { core: 0 }
+    environment:
+      - TZ=America/Bogota
     volumes:
       - lector:/run/lector
     healthcheck:

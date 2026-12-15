@@ -33,6 +33,7 @@ from .dominio.fechas import leer_fecha, leer_hora, nombre_libro
 from .dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Estado, Fila, Orden
 from .dominio.numero import es_numero
 from .dominio.validacion import Contexto, validar
+from .errores import donde
 from .fila import DemasiadasSuyas, FilaDeCapturas, FilaLlena
 from .lectura.limites import MAX_BYTES, TIPOS
 from .tiempo import ahora, mes_por_borrar, primer_dia_guardado
@@ -227,17 +228,10 @@ class RutaSinFugas(APIRoute):
             except (Negado, RequestValidationError, HTTPException):
                 raise
             except Exception as error:
-                log.error("fallo en %s: %s en %s", self.path, type(error).__name__, _donde(error))
+                log.error("fallo en %s: %s en %s", self.path, type(error).__name__, donde(error))
                 return JSONResponse({"error": "Algo falló y no se guardó nada. Vuelve a intentar."}, status_code=500)
 
         return atender
-
-
-def _donde(error: Exception) -> str:
-    paso = error.__traceback__
-    while paso and paso.tb_next:
-        paso = paso.tb_next
-    return f"{Path(paso.tb_frame.f_code.co_filename).name}:{paso.tb_lineno}" if paso else "?"
 
 
 router = APIRouter(prefix=PREFIJO, route_class=RutaSinFugas)
@@ -276,7 +270,7 @@ def activar(cuerpo: Activar, request: Request, s: Servicios) -> Response:
     ip = s.ip(request)
     if s.demasiados_fallos(ip):
         raise Negado(429, "Demasiados intentos. Espera cinco minutos.")
-    hecho = s.acceso.activar(cuerpo.llave.strip())
+    hecho = s.acceso.activar(cuerpo.llave.strip(), request.cookies.get(s.cookie))
     if hecho is None:
         s.anotar_fallo(ip)
         s.almacen.anotar("sin identificar", "llave_rechazada")
@@ -286,6 +280,15 @@ def activar(cuerpo: Activar, request: Request, s: Servicios) -> Response:
     log.info("equipo de Órdenes activado (persona %d)", persona.id)
     respuesta = JSONResponse({"activo": True, "nombre": persona.nombre, "jefa": persona.es_jefa})
     _poner_cookie(respuesta, s, equipo)
+    return respuesta
+
+
+@router.post("/desactivar")
+def desactivar(request: Request, s: Servicios, persona: Quien) -> Response:
+    """Para un computador que se comparte o se entrega: este navegador deja de estar ligado."""
+    s.acceso.desactivar(request.cookies.get(s.cookie), persona.nombre)
+    respuesta = JSONResponse({"activo": False})
+    respuesta.delete_cookie(s.cookie, path="/", httponly=True, secure=s.segura, samesite="strict")
     return respuesta
 
 
@@ -453,7 +456,7 @@ def descargar_libro(mes: str, s: Servicios, persona: Quien) -> Response:
 
 @router.get("/llaves")
 def llaves(s: Servicios, persona: Jefa) -> dict:
-    return {"personas": s.acceso.listar()}
+    return {"personas": [{**p, "yo": p["id"] == persona.id} for p in s.acceso.listar()]}
 
 
 @router.post("/llaves/crear")

@@ -4,8 +4,9 @@ from decimal import Decimal as D
 
 import pytest
 
+from core.ordenes.dominio.dudas import leer_dudas
 from core.ordenes.dominio.estados import FaltaConfirmar, editar, nombre_operador, nueva, revisar
-from core.ordenes.dominio.modelos import CAMPOS, Estado, Orden
+from core.ordenes.dominio.modelos import CAMPOS, Alerta, Estado, Orden
 from core.ordenes.dominio.validacion import Contexto, validar
 
 DIA = date(2026, 12, 15)
@@ -41,6 +42,12 @@ def prueba_cada_campo_vacio_avisa(campo):
 )
 def prueba_cada_regla_avisa(cambio, codigo):
     assert codigo in codigos(replace(BUENA, **cambio))
+
+
+@pytest.mark.parametrize(("neto", "avisa"), [(D("89999.99"), True), (D("90000"), False), (D("107101"), False), (D("107101.01"), True)])
+def prueba_sin_los_impuestos_el_neto_solo_puede_estar_entre_el_subtotal_y_el_subtotal_con_iva(neto, avisa):
+    """Los límites son el subtotal y el subtotal más 19 % y un peso de holgura; fuera de ahí, a revisar."""
+    assert ("cuadre_neto" in codigos(replace(BUENA, neto=neto), Contexto(DIA))) is avisa
 
 
 def prueba_un_digito_mal_en_cualquier_valor_siempre_avisa():
@@ -105,3 +112,38 @@ def prueba_la_alerta_del_neto_no_se_borra_al_editar_otro_dato():
 def prueba_nombre_del_operador():
     assert nombre_operador("  Ana\t María  ") == "Ana María"
     assert [nombre_operador(x) for x in ("", "   ", "123", "\x00", "a" * 81)] == [None] * 5
+
+
+@pytest.mark.parametrize(("neto", "avisa"), [(D("0"), False), (D("0.01"), True), (D("1"), True), (D("4999.99"), True), (D("5000"), False)])
+def prueba_el_aviso_de_dolares_va_de_un_centavo_a_cuatro_mil_novecientos_noventa_y_nueve(neto, avisa):
+    assert ("moneda" in codigos(replace(BUENA, neto=neto))) is avisa
+
+
+def prueba_editar_conserva_las_dudas_del_lector_salvo_el_dato_corregido():
+    dudas = leer_dudas([("dudoso", ["subtotal", "neto"]), ("cortado", ["cliente"])])
+    fila = nueva(BUENA, "Ana", CTX, dudas)
+
+    def quedan(f):
+        return [(a.codigo, a.campos) for a in f.alertas if a.codigo in ("dudoso", "cortado")]
+
+    assert quedan(fila) == [("dudoso", ("subtotal", "neto")), ("cortado", ("cliente",))]
+    assert quedan(editar(fila, "hora", time(10, 0), CTX)) == quedan(fila)  # otro dato: todo sigue en duda
+    assert quedan(editar(fila, "cliente", "Otro Nombre", CTX)) == [("dudoso", ("subtotal", "neto"))]
+    assert quedan(editar(fila, "neto", D("107101"), CTX)) == [("dudoso", ("subtotal",)), ("cortado", ("cliente",))]
+
+
+def prueba_editar_no_arrastra_un_cuadre_viejo_cuando_se_puede_recalcular():
+    viejo = Alerta("cuadre_neto", ("subtotal", "neto"), "viejo")
+    malo = nueva(replace(BUENA, neto=D("107101")), "Ana", CTX)
+    assert "cuadre_neto" in {a.codigo for a in malo.alertas}
+    # Se corrige el propio neto, sin impuestos a la mano: se vuelve a calcular y la alerta se va.
+    assert "cuadre_neto" not in {a.codigo for a in editar(malo, "neto", D("107100"), Contexto(DIA)).alertas}
+    # Con los impuestos delante, editar otro dato tampoco deja una alerta que ya no corresponde.
+    arrastrada = replace(nueva(BUENA, "Ana", CTX), alertas=(viejo,))
+    assert editar(arrastrada, "cliente", "Otro Nombre", CTX).alertas == ()
+    # Sin los impuestos, editar otro dato sí la conserva.
+    assert [a.codigo for a in editar(arrastrada, "cliente", "Otro Nombre", Contexto(DIA)).alertas] == ["cuadre_neto"]
+
+
+def prueba_el_nombre_de_quien_opera_llega_hasta_ochenta_caracteres():
+    assert nombre_operador("a" * 80) == "a" * 80 and nombre_operador("a" * 81) is None

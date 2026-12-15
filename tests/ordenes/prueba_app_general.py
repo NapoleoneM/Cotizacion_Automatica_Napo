@@ -1,0 +1,115 @@
+"""Lo que se reforzó en la parte que ya existía: PIN, cabeceras, registros y la base de Turnos."""
+
+from __future__ import annotations
+
+import logging
+import re
+
+import pytest
+from conftest import HOY, Navegador, leida
+from servidor_prueba import PIN, RAIZ
+
+
+@pytest.fixture
+def web(calculadora, servicio):
+    return Navegador(calculadora.app, servicio).http
+
+
+def prueba_el_401_de_la_puerta_y_un_error_500_salen_con_cabeceras(calculadora, servicio, web, caplog, monkeypatch):
+    sin_pin = Navegador(calculadora.app, servicio, pin=None).http.get("/api/tabla")
+
+    secreto = "la cliente Iñaki " + "Peña" + "randa"
+
+    def romper(*_, **__):
+        raise RuntimeError(secreto)
+
+    monkeypatch.setattr(calculadora, "calcular_cotizacion", romper)
+    with caplog.at_level(logging.DEBUG):
+        roto = web.post("/api/retail", json={"joyas": [{"nombre": "Cadena", "valor": "1"}]})
+    assert (sin_pin.status_code, roto.status_code) == (401, 500)
+    for r in (sin_pin, roto):
+        assert "default-src 'none'" in r.headers["content-security-policy"] and r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["cache-control"] == "no-store"
+    assert "RuntimeError" in caplog.text and "prueba_app_general.py" in caplog.text and "Peñaranda" not in caplog.text + roto.text
+
+
+def prueba_la_espera_del_pin_no_se_esquiva_inventando_la_ip(calculadora, servicio):
+    web = Navegador(calculadora.app, servicio, pin=None).http
+    estados = [
+        web.post("/api/acceso", json={"pin": "0"}, headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7"}).status_code for i in range(5)
+    ]
+    assert estados == [401, 401, 401, 429, 429]
+    otra = web.post("/api/acceso", json={"pin": "0"}, headers={"X-Forwarded-For": "203.0.113.8"})  # otra persona no paga por esa
+    assert otra.status_code == 401
+
+
+def prueba_volver_a_entrar_corta_la_sesion_anterior(web):
+    vieja = web.cookies["sesion"]
+    web.post("/api/acceso", json={"pin": PIN})
+    nueva = web.cookies["sesion"]
+    assert nueva != vieja and web.get("/api/equipo").status_code == 200
+    web.cookies.clear()
+    assert web.get("/api/equipo", headers={"Cookie": f"sesion={vieja}"}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "cambio", [{"tipo": "x\n2026 [INFO] Acceso concedido"}, {"tipo": ""}, {"desde": "ayer"}, {"hasta": "25:00"}], ids=str
+)
+def prueba_una_novedad_inventada_se_rechaza(web, caplog, cambio):
+    with caplog.at_level(logging.DEBUG):
+        r = web.post("/api/turnos/novedad", json={"nombre": "Marta", "tipo": "Permiso", **cambio})
+    assert r.json() == {"error": "Esa novedad no es válida."} and "concedido" not in caplog.text
+
+
+def prueba_el_registro_no_dice_quien_tiene_una_incapacidad(web, caplog):
+    with caplog.at_level(logging.DEBUG):
+        r = web.post("/api/turnos/novedad", json={"nombre": "Marta", "tipo": "Incapacidad", "desde": "08:00", "reportado_por": "Pablo"})
+    assert r.json()["ok"]
+    propio = "\n".join(x.getMessage() for x in caplog.records if x.name.startswith("calculadora_napo"))
+    assert "Novedad registrada" in propio and "Marta" not in propio and "Incapacidad" not in propio
+    web.post("/api/turnos/novedad/quitar", json={"nombre": "Marta", "tipo": "Incapacidad"})
+
+
+def prueba_la_gestion_negada_queda_en_el_registro(web, caplog):
+    with caplog.at_level(logging.WARNING):
+        assert web.get("/api/equipo/gestion").status_code == 403
+    assert "Gestión negada en /api/equipo/gestion" in caplog.text
+
+
+def prueba_la_base_de_turnos_solo_la_abre_su_dueno(calculadora):
+    from core import almacen
+
+    almacen.equipo()
+    assert oct(calculadora.Path(almacen._BD).stat().st_mode & 0o777) == "0o600"
+
+
+def prueba_la_hora_de_los_registros_dice_su_zona():
+    for archivo in ("app.py", "core/ordenes/lector.py"):
+        assert re.search(r"datefmt=\"[^\"]*%z\"", (RAIZ / archivo).read_text("utf-8")), archivo
+
+
+# ---------- la sesión de Órdenes
+
+
+def prueba_una_llave_nueva_en_el_mismo_navegador_corta_el_acceso_anterior(ana, servicio):
+    anterior = ana.http.cookies["ordenes_dev"]
+    _, llave = servicio.acceso.crear_llave("Ana", "asesor", "x")
+    assert ana.post("/activar", {"llave": llave}).status_code == 200
+    assert servicio.acceso.quien(anterior) is None and servicio.acceso.quien(ana.http.cookies["ordenes_dev"]).nombre == "Ana"
+
+
+def prueba_desactivar_desliga_solo_este_equipo(calculadora, servicio, ana):
+    otro = Navegador(calculadora.app, servicio, "Ana")  # la misma Ana en otro computador
+    ana.registrar(leida())
+    r = ana.post("/desactivar", {})
+    assert r.status_code == 200 and "max-age=0" in r.headers["set-cookie"].lower()
+    assert ana.get("/hoja/" + HOY).status_code == 401
+    assert len(otro.hoja()) == 1  # las órdenes no se pierden
+
+
+def prueba_una_jefa_puede_anular_a_otra_jefa(jefa, servicio, calculadora):
+    otra = Navegador(calculadora.app, servicio, "Irma", "jefa")
+    lista = jefa.get("/llaves").json()["personas"]
+    assert {p["nombre"]: p["yo"] for p in lista} == {"Elena": True, "Irma": False}
+    assert jefa.post("/llaves/anular", {"persona": otra.persona.id}).status_code == 200
+    assert otra.get("/hoja/" + HOY).status_code == 401

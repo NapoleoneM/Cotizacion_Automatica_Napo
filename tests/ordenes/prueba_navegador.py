@@ -356,6 +356,34 @@ def prueba_anular_el_acceso_saca_a_la_persona(abrir, pila):
     expect(asesora.locator("#o-llave")).to_be_visible()
 
 
+def prueba_al_vencer_el_pin_no_queda_ningun_cliente_en_la_pagina(abrir, tmp_path):
+    g = abrir("Teresa")
+    elegir_dia(g, 1, "diciembre")
+    for semilla, pasa in ((380, True), (381, False)):  # unas en la hoja y otra a medio revisar
+        g.set_input_files("#o-archivo", str(captura(tmp_path, 1, semilla)[0]))
+        g.wait_for_selector(".o-foto")
+        if pasa:
+            pasar(g)
+    assert "ORA-" in g.locator("#vista-ordenes").inner_html()
+    g.context.clear_cookies(name="sesion")
+    g.locator(".o-cab select").first.select_option(label="2")
+    g.locator("#gate-pin").wait_for()
+    assert g.locator("#vista-ordenes").inner_html() == "" and g.locator("img[src^=blob]").count() == 0
+    g.locator("#gate-pin").press_sequentially("4821")
+    g.locator("#gate").wait_for(state="hidden")
+    g.wait_for_timeout(500)
+    if g.locator("#app-principal.bloqueado").count():
+        identificarse(g)
+    expect(g.locator(".o-bandeja")).to_be_visible()  # la llave no se pide otra vez
+
+
+def prueba_desactivar_este_equipo(abrir):
+    g = abrir("Ursula")
+    g.get_by_role("button", name="Desactivar este equipo").click()
+    g.get_by_role("button", name="Desactivar", exact=True).click()
+    expect(g.locator("#o-llave")).to_be_visible()
+
+
 # ---------- que se vea bien
 
 

@@ -103,7 +103,8 @@ def prueba_matar_el_lector_a_mitad_no_tumba_nada(tmp_path):
 
 
 def prueba_una_captura_que_se_demora_demasiado_reinicia_el_lector(tmp_path):
-    with Pila(tmp_path, espera_lectura=1) as pila:
+    # 3 s: ocho órdenes pasan de ahí en cualquier equipo, y una sola cabe aunque esté ocupado.
+    with Pila(tmp_path, espera_lectura=3) as pila:
         c = pila.cliente()
         assert c.leer(captura(8)[0]).status_code == 503
         pila.esperar(lambda: pila.reinicios == 1)

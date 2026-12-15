@@ -87,8 +87,10 @@ class Acceso:
             anotar(cx, t, quien, "llave_creada", f"persona {persona.id} {rol}")
         return persona, llave
 
-    def activar(self, llave: str) -> tuple[Persona, str] | None:
-        """Cambia la llave por un equipo ligado. Dos a la vez con la misma llave: solo entra uno."""
+    def activar(self, llave: str, anterior: str | None = None) -> tuple[Persona, str] | None:
+        """Cambia la llave por un equipo ligado. Dos a la vez con la misma llave: solo entra uno.
+
+        `anterior` es lo que ese navegador ya tenía: deja de servir, para que no queden dos accesos vivos en un equipo."""
         if not _FORMA.fullmatch(llave):
             return None
         t = self._reloj()
@@ -102,6 +104,7 @@ class Acceso:
                 return None
             persona = self._persona(cx.execute("SELECT * FROM personas WHERE id = ?", (usada["persona_id"],)).fetchone())
             equipo = secrets.token_urlsafe(32)
+            self._cortar_equipo(cx, anterior, t)
             cx.execute(
                 "INSERT INTO equipos (persona_id, huella, creado_el, visto_el) VALUES (?, ?, ?, ?)",
                 (persona.id, huella(equipo), t.isoformat(), t.isoformat()),
@@ -124,6 +127,13 @@ class Acceso:
             if t - datetime.fromisoformat(fila["visto_el"]) > timedelta(hours=1):
                 cx.execute("UPDATE equipos SET visto_el = ? WHERE id = ?", (t.isoformat(), fila["equipo_id"]))
             return self._persona(fila)
+
+    def desactivar(self, equipo: str | None, quien: str) -> None:
+        """Desliga solo este navegador. Para volver a entrar hace falta otra llave."""
+        t = self._reloj()
+        with self._base.escritura() as cx:
+            self._cortar_equipo(cx, equipo, t)
+            anotar(cx, t, quien, "equipo_desactivado")
 
     def anular(self, persona_id: int, quien: str) -> bool:
         """Corta en el acto todos los equipos y llaves de una persona. Sus órdenes no se tocan."""
@@ -156,6 +166,11 @@ class Acceso:
             "UPDATE llaves SET anulada_el = ? WHERE persona_id = ? AND usada_el IS NULL AND anulada_el IS NULL",
             (t.isoformat(), persona_id),
         )
+
+    @staticmethod
+    def _cortar_equipo(cx: sqlite3.Connection, equipo: str | None, t: datetime) -> None:
+        if equipo and _FORMA.fullmatch(equipo):
+            cx.execute("UPDATE equipos SET anulado_el = ? WHERE huella = ? AND anulado_el IS NULL", (t.isoformat(), huella(equipo)))
 
     @staticmethod
     def _persona(fila: sqlite3.Row) -> Persona:

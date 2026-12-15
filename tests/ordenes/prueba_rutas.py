@@ -7,7 +7,7 @@ import logging
 import sqlite3
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from conftest import HOY, leida
@@ -355,3 +355,69 @@ def prueba_el_aviso_es_para_la_jefa_y_solo_si_hay_que_borrar(equipo, monkeypatch
 
 def prueba_la_hora_es_la_de_colombia():
     assert tiempo.COLOMBIA.utcoffset(None).total_seconds() == -5 * 3600
+
+
+def prueba_la_bitacora_cuenta_las_nuevas_y_las_repetidas(ana, servicio):
+    ana.registrar(leida("ORA-278001"))
+    ana.registrar(leida("ORA-278001"), leida("ORA-278002"))  # una ya estaba
+    with sqlite3.connect(servicio.almacen._base.archivo) as cx:
+        assert [d for (d,) in cx.execute("SELECT detalle FROM bitacora WHERE accion = 'registradas' ORDER BY id")] == ["1 de 1", "1 de 2"]
+
+
+def prueba_la_purga_respeta_cada_plazo_y_borra_lo_viejo(ana, servicio):
+    """Envíos a los 2 días; bitácora, llaves y equipos a los 180. Un plazo al revés borraría todo o nada."""
+    ana.registrar()
+    base = tiempo.ahora()
+
+    def cuentas() -> list[int]:
+        with sqlite3.connect(servicio.almacen._base.archivo) as cx:
+            return [cx.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("envios", "bitacora", "llaves", "equipos")]
+
+    # A los 179 días la orden ya pasó de tres meses: su purga deja una línea en la bitácora (la cuarta).
+    for dias, esperado in ((1, [1, 3, 1, 1]), (3, [0, 3, 1, 1]), (179, [0, 4, 1, 1]), (181, [0, 1, 0, 0])):
+        servicio.almacen._reloj = lambda dias=dias: base + timedelta(days=dias)
+        servicio.almacen.purgar()
+        assert cuentas() == esperado, dias
+
+
+def prueba_la_purga_deja_el_registro_en_cero_aunque_otra_conexion_siga_abierta(ana, servicio):
+    """Con otra conexión abierta, SQLite no borra el -wal solo: lo borrado seguiría escrito ahí si la purga no lo vacía."""
+    ana.registrar(leida(cliente="Zutano Centinela"), dia="2026-10-01")
+    archivo = servicio.almacen._base.archivo
+    otra = sqlite3.connect(archivo)
+    try:
+        otra.execute("SELECT count(*) FROM ordenes").fetchone()
+        servicio.almacen._reloj = lambda: datetime(2027, 1, 1, 0, 0, tzinfo=COLOMBIA)
+        assert servicio.almacen.purgar() == 1
+        wal = archivo.with_name(archivo.name + "-wal")
+        assert not wal.exists() or b"Centinela" not in wal.read_bytes()
+        assert b"Centinela" not in archivo.read_bytes()
+    finally:
+        otra.close()
+
+
+def prueba_un_aviso_de_peso_en_la_cabecera_se_corta_sin_leer_el_cuerpo(ana, lector):
+    r = ana.http.post("/api/ordenes/leer", content=b"x" * 10,
+                      headers={**ana.cabeceras, "Content-Type": "image/png", "Content-Length": "2000000"})  # fmt: skip
+    assert r.status_code == 413 and lector.recibido == []
+
+
+@pytest.mark.parametrize(
+    ("ruta", "cuerpo"),
+    [
+        ("/1/editar", {"version": "1", "campo": "cliente", "valor": "X"}),
+        ("/1/estado", {"version": 1, "revisado": "true"}),
+        ("/1/borrar", {"version": "1"}),
+    ],
+)
+def prueba_los_cuerpos_no_convierten_tipos(ana, ruta, cuerpo):
+    ana.registrar()
+    assert ana.post(ruta, cuerpo).status_code == 422
+
+
+def prueba_una_respuesta_del_lector_de_mas_de_dos_megas_no_se_lee(ana, lector):
+    buena = lector.respuesta
+    lector.respuesta = buena.ljust(2_000_001)  # un JSON válido, pero pasado del tope por un byte
+    assert ana.leer().status_code == 503
+    lector.respuesta = buena.ljust(2_000_000)  # justo en el tope sí pasa
+    assert ana.leer().status_code == 200

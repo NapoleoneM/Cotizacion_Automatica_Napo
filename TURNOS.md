@@ -300,9 +300,9 @@ Hacen falta **las dos condiciones a la vez**:
 1. El nombre elegido en "Soy:" está en la columna `Auxiliares de bodega`.
 2. Su estado es **"En zona presencial"**.
 
-Con "En chat" **no** se activan, y a un vendedor no se le activan nunca —
-aunque escriba el nombre de un auxiliar, porque el estado lo marca la propia
-persona y se guarda en el servidor. La comprobación vive en `app.py` →
+Con "En chat" **no** se activan. Es una ayuda para no confundirse, no un
+candado: "Soy:" es una lista, así que alguien que elija a propósito el nombre de
+un auxiliar y marque "En zona presencial" sí las ve. La comprobación vive en `app.py` →
 `_puede_ver_bodega()`, **no en el navegador**: así el bloque no se puede
 destapar editando el HTML, y el costo no viaja al cliente que no debe verlo.
 
@@ -449,8 +449,10 @@ umbrales de cobertura y tolerancia se retiraron con el mecanismo.
 `datos/chatcenter.sqlite3` (volumen Docker), con **historial**: es lo que permite
 mirar puntualidad y reincidencias por semana, y lo que consume la Torre. Tablas:
 `presencia` (última señal y hora de entrada por día), `estados`, `novedades`
-(con la franja afectada) y `ajustes`. Solo primer nombre y marcas de tiempo:
-nada sensible.
+(con la franja afectada) y `ajustes`. Son primeros nombres y marcas de tiempo,
+pero una novedad puede ser una **incapacidad o una cita médica**: son datos de
+salud. Por eso el archivo solo lo abre el usuario de la app (0600), los registros
+no dicen de quién es ni el motivo, y las copias de `datos/` se cuidan igual.
 
 Las tablas `coberturas` y `alertas` **siguen existiendo con su histórico**, pero
 ya no se escriben: se dejaron porque los datos de antes siguen siendo válidos y

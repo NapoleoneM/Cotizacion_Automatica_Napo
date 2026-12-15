@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from conftest import Navegador, leida
 
 from core.ordenes import fila as modulo
-from core.ordenes.cliente_lector import LectorAusente, LectorCaido
+from core.ordenes.cliente_lector import CapturaRechazada, LectorAusente, LectorCaido
 from core.ordenes.cuerpos import RespuestaLector
 from core.ordenes.fila import DemasiadasSuyas, FilaDeCapturas, FilaLlena
 
@@ -70,6 +72,29 @@ async def prueba_el_resultado_se_entrega_una_vez_y_no_queda_nada(b):
     assert t.datos is None  # la imagen se soltó al leerla
     assert b.fila.mirar(2, t.id) is None and b.fila.mirar(1, t.id).listo
     assert b.fila.mirar(1, t.id) is None and not b.fila._turnos
+
+
+@pytest.mark.parametrize("falla", [None, LectorCaido(), CapturaRechazada("no sirve"), RuntimeError("x"), LectorAusente()], ids=repr)
+def prueba_al_terminar_nadie_se_queda_con_la_imagen(falla):
+    """Ni el turno ni el rastro de un error. Sin ayuda del recolector: se suelta en el acto, no cuando Python limpie."""
+
+    async def dentro():
+        b = Banco()
+        imagen = bytes(bytearray(b"una imagen"))
+        antes = sys.getrefcount(imagen)
+        b.falla = {imagen: falla} if falla else {}
+        t = b.fila.entrar(1, imagen)
+        await b.soltar()
+        b.leidas.clear()
+        b.falla.clear()
+        assert b.fila.mirar(1, t.id).listo
+        assert sys.getrefcount(imagen) == antes
+
+    gc.disable()
+    try:
+        asyncio.run(dentro())
+    finally:
+        gc.enable()
 
 
 @con_banco

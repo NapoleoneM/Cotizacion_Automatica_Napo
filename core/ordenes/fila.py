@@ -9,14 +9,17 @@ Se usa siempre desde el bucle de eventos de la app, en un solo hilo; por eso no 
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from .cliente_lector import LectorAusente
+from .cliente_lector import CapturaRechazada, LectorAusente, LectorCaido
 from .cuerpos import RespuestaLector
+from .errores import donde, soltar
 
+log = logging.getLogger("calculadora_napo.ordenes")
 TOPE = 60  # capturas en fila; a 1 MB como mucho, son 60 MB
 POR_PERSONA = 2  # una por pestaña: nadie llena la fila de los demás
 ABANDONO = 90  # segundos sin preguntar. Una pestaña de fondo puede pasar un minuto sin correr
@@ -114,8 +117,11 @@ class FilaDeCapturas:
             except LectorAusente as error:
                 # No hay lector. Se les dice a todos de una vez, en vez de hacerlos esperar uno por uno.
                 for otro in self._pendientes():
-                    otro.error, otro.datos = error, None
+                    otro.error, otro.datos = soltar(error), None
+            except (LectorCaido, CapturaRechazada) as error:
+                turno.error = soltar(error)
             except Exception as error:
-                turno.error = error
+                log.error("fallo al leer: %s en %s", type(error).__name__, donde(error))
+                turno.error = soltar(error)
             finally:
                 del datos

@@ -14,6 +14,8 @@
 .b.grande { min-height: 52px; padding: 0 24px; font-size: 16px; }
 
 .o-cab { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin: 14px 4px 12px; }
+.o-enlace { color: inherit; text-decoration: underline; text-underline-offset: 3px; font: inherit; }
+.o-enlace:hover { color: var(--texto); }
 .o-mandos { display: flex; gap: 8px; align-items: center; }
 .o-cab .o-fecha { display: flex; gap: 3px; }
 .o-campo { display: grid; background: var(--card); border-radius: var(--r-s); padding: 5px 12px; min-width: 0; cursor: pointer; }
