@@ -23,3 +23,13 @@ __pycache__/
 # Archivos de sistema
 .DS_Store
 Thumbs.db
+
+# Órdenes: modelos de lectura (se bajan aparte, con su huella), capturas, libros y lo que generan las pruebas
+modelos/
+*.mnn
+capturas/
+*.ods
+*.sqlite3*
+.pytest_cache/
+.hypothesis/
+.ruff_cache/

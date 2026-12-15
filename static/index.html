@@ -7,6 +7,7 @@
   <link rel="icon" href="/img/favicon.ico">
   <link rel="preload" href="/fuentes/figtree-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/ordenes.css">
 </head>
 <body>
   <!-- ================= PANTALLA DE ACCESO (PIN) =================
@@ -58,6 +59,7 @@
     <button class="tab" data-vista="mayorista">Mayorista</button>
     <button class="tab" data-vista="tienda">Valor Tienda</button>
     <button class="tab" data-vista="tabla">Tabla de precios</button>
+    <button class="tab" data-vista="ordenes">Órdenes</button>
   </nav>
 
   <!-- ================= RETAIL ================= -->
@@ -182,6 +184,11 @@
       <canvas id="canvas-tabla"></canvas>
     </div>
   </section>
+
+  <!-- ================= ÓRDENES =================
+       La dibuja entera ordenes.js: qué se ve depende de si este navegador está
+       activado y de si quien lo usa es asesor o jefa. -->
+  <section class="vista" id="vista-ordenes"></section>
   </div><!-- /app-principal -->
 
   <!-- ============ TURNOS ============
@@ -305,5 +312,6 @@
   </footer>
 
   <script src="/app.js"></script>
+  <script src="/ordenes.js"></script>
 </body>
 </html>

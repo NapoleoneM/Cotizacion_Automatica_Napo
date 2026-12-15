@@ -1,6 +1,6 @@
 """Mide dónde queda cada elemento de la calculadora, pestaña por pestaña, para comparar una versión con otra.
 
-  python tests/disposicion.py <url> <salida.json> [carpeta de capturas]
+python tests/disposicion.py <url> <salida.json> [carpeta de capturas]
 """
 
 import json

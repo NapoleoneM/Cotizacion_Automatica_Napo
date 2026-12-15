@@ -5,3 +5,8 @@ google-auth>=2.29
 pydantic>=2.6
 # Sello de fecha/hora del servidor como imagen (panel de turnos)
 pillow>=10.2
+# Órdenes: leer las capturas (solo lo usa el proceso core.ordenes.lector)
+rapidocr>=3.10.0
+mnn>=3.6.2
+opencv-python-headless>=5.1
+numpy>=2.5

@@ -1,0 +1,25 @@
+# Solo configuración de herramientas: la app se instala con requirements.txt.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["prueba_*.py"]
+python_functions = ["prueba_*"]
+pythonpath = [".", "tests", "tests/ordenes"]
+addopts = "-q --strict-markers"
+markers = [
+    "ocr: usa el motor de lectura de verdad (hace falta ORDENES_MODELOS)",
+    "navegador: abre Chromium",
+]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+# Lo anterior a Órdenes conserva su estilo: revisarlo todo mezclaría ese cambio con este.
+include = ["pyproject.toml", "core/ordenes/**/*.py", "tests/**/*.py", "tools/quitar_pila_ejecutable.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PTH", "RUF", "S"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # comillas «», rayas y tildes: el español las usa
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+"core/ordenes/almacen.py" = ["S608"]  # las columnas salen de una lista fija del código; los valores, siempre con «?»

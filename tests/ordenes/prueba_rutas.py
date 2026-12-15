@@ -1,0 +1,378 @@
+"""Lo que hacen las rutas con datos buenos, malos, repetidos y a la vez."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sqlite3
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+
+import httpx
+import pytest
+from conftest import HOY, leida
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from core.ordenes import tiempo
+from core.ordenes.rutas import leer_valor
+from core.ordenes.tiempo import COLOMBIA, mes_por_borrar, primer_dia_guardado
+
+RARAS = [
+    "\x00",
+    "\ud800",
+    "<script>alert(1)</script>",
+    "../../etc/passwd",
+    "=1+1",
+    "' OR 1=1 --",
+    "ａ" * 50,
+    "‮abc",
+    "9" * 200,
+    "-1",
+    "NaN",
+    "1e400",
+]
+
+
+# ---------- el recorrido bueno
+
+
+def prueba_registrar_editar_revisar_y_volver_a_pendiente(ana):
+    r = ana.registrar(leida("ORA-278001"))
+    assert [x["que"] for x in r.json()["resultado"]] == ["nueva"]
+    [o] = ana.hoja()
+    assert o["alertas"] == [] and not o["revisado"]
+    o = ana.post(f"/{o['id']}/estado", {"version": o["version"], "revisado": True}).json()
+    assert o["revisado"] and o["revisado_por"] == "Ana" and o["revisado_el"].startswith(HOY)
+    o = ana.post(f"/{o['id']}/editar", {"version": o["version"], "campo": "bruto", "valor": "100.001"}).json()
+    assert not o["revisado"] and o["revisado_por"] is None and o["campos"]["bruto"] == "100001"
+    assert any("Bruto menos descuento" in a["mensaje"] for a in o["alertas"])
+
+
+def prueba_revisar_con_alertas_pide_confirmar(ana):
+    ana.registrar(leida(subtotal="80000"))
+    [o] = ana.hoja()
+    r = ana.post(f"/{o['id']}/estado", {"version": 1, "revisado": True})
+    assert r.status_code == 409 and r.json()["confirmar"]
+    assert ana.post(f"/{o['id']}/estado", {"version": 1, "revisado": True, "confirma": True}).json()["revisado"]
+
+
+def prueba_las_dudas_del_lector_llegan_a_la_hoja_con_su_texto_y_no_el_del_navegador(ana):
+    mala = leida() | {"dudas": [{"codigo": "dudoso", "campos": ["cliente"]}, {"codigo": "<b>inventada</b>", "campos": ["bruto"]}]}
+    ana.registrar(mala)
+    assert [a["mensaje"] for a in ana.hoja()[0]["alertas"]] == ["Cliente: se leyó con poca seguridad"]
+
+
+def prueba_validar_no_guarda_nada(ana):
+    r = ana.post("/validar", {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": [leida(neto="1")]})
+    assert r.json()["ordenes"][0]["alertas"] and ana.hoja() == []
+
+
+def prueba_leer_devuelve_lo_leido_con_sus_alertas(ana, lector):
+    lector.respuesta = lector.con([leida("ORA-278001"), leida("ORA-278002", fecha="2026-12-14")], avisos=("La captura es pequeña",))
+    r = ana.leer(b"una imagen").json()
+    assert lector.recibido == [b"una imagen"]
+    assert [bool(o["alertas"]) for o in r["ordenes"]] == [False, True] and r["avisos"] == ["La captura es pequeña"]
+    assert ana.hoja() == []  # leer no guarda
+
+
+def prueba_borrar(ana):
+    ana.registrar()
+    [o] = ana.hoja()
+    assert ana.post(f"/{o['id']}/borrar", {"version": 1}).json() == {"ok": True}
+    assert ana.hoja() == [] and ana.post(f"/{o['id']}/borrar", {"version": 1}).status_code == 404
+
+
+# ---------- a la vez
+
+
+def prueba_doble_clic_al_pasar_a_la_hoja_no_duplica(ana):
+    envio = str(uuid.uuid4())
+    with ThreadPoolExecutor(6) as hilos:
+        rs = list(hilos.map(lambda _: ana.registrar(leida("ORA-278001"), leida(None), envio=envio), range(6)))
+    assert {r.status_code for r in rs} == {200} and len({r.text for r in rs}) == 1
+    assert len(ana.hoja()) == 2  # también la que no trae número, que no tiene con qué compararse
+
+
+def prueba_dos_personas_con_la_misma_orden_queda_una(equipo):
+    with ThreadPoolExecutor(8) as hilos:
+        rs = list(hilos.map(lambda i: equipo[("ana", "beto")[i % 2]].registrar(leida("ORA-278001")), range(8)))
+    ques = [r.json()["resultado"][0]["que"] for r in rs]
+    assert ques.count("nueva") == 1 and len(equipo["jefa"].hoja()) == 1
+
+
+def prueba_dos_pestanas_no_se_pisan(ana, jefa):
+    ana.registrar()
+    [o] = ana.hoja()
+    assert ana.post(f"/{o['id']}/editar", {"version": 1, "campo": "cliente", "valor": "Uno"}).status_code == 200
+    for ruta, cuerpo in (("editar", {"campo": "cliente", "valor": "Dos"}), ("estado", {"revisado": True}), ("borrar", {})):
+        r = jefa.post(f"/{o['id']}/{ruta}", {"version": 1, **cuerpo})
+        assert r.status_code == 409 and r.json()["actual"]["campos"]["cliente"] == "Uno"
+    assert ana.hoja()[0]["campos"]["cliente"] == "Uno"
+
+
+def prueba_muchas_ediciones_a_la_vez_gana_una_por_version(ana):
+    ana.registrar()
+    [o] = ana.hoja()
+    with ThreadPoolExecutor(10) as hilos:
+        rs = list(hilos.map(lambda i: ana.post(f"/{o['id']}/editar", {"version": 1, "campo": "cliente", "valor": f"N {i}"}), range(10)))
+    assert sorted(r.status_code for r in rs) == [200] + [409] * 9 and ana.hoja()[0]["version"] == 2
+
+
+def prueba_cambiar_el_numero_por_uno_que_ya_existe(equipo):
+    equipo["ana"].registrar(leida("ORA-278001"))
+    equipo["beto"].registrar(leida("ORA-278002"))
+    [o] = equipo["beto"].hoja()
+    r = equipo["beto"].post(f"/{o['id']}/editar", {"version": 1, "campo": "numero", "valor": "ORA-278001"})
+    assert r.status_code == 409 and "Peñaranda" not in r.text
+    assert equipo["beto"].hoja()[0]["campos"]["numero"] == "ORA-278002"
+
+
+# ---------- datos que no sirven
+
+
+@pytest.mark.parametrize("dia", ["2026-12-16", "2026-09-30", "2026-02-30", "hoy", "", "2026-12-15T00", "٢٠٢٦-١٢-١٥", "0000-00-00"])
+def prueba_dias_que_no_se_pueden_usar(ana, lector, dia):
+    if dia.isascii():
+        assert ana.leer(dia=dia).status_code == 422 and lector.recibido == []
+    assert ana.registrar(dia=dia).status_code == 422
+    assert ana.get(f"/hoja/{dia or '-'}").status_code == 422
+
+
+@pytest.mark.parametrize("mes", ["2026-13", "2026-09", "2027-01", "2026-00", "x", "2026-12-01"])
+def prueba_meses_que_no_se_pueden_bajar(ana, mes):
+    assert ana.get(f"/libro/{mes}").status_code == 422
+
+
+@pytest.mark.parametrize("campo", ["fecha", "hora", "numero", "cliente", "bruto", "descuento", "subtotal", "neto"])
+@pytest.mark.parametrize("valor", RARAS, ids=repr)
+def prueba_entradas_raras_en_cada_campo(ana, campo, valor):
+    """O se guarda limpio o se rechaza con un mensaje. Nunca un error 500 ni un cambio a medias."""
+    ana.registrar()
+    [o] = ana.hoja()
+    cuerpo = json.dumps({"version": 1, "campo": campo, "valor": valor})  # así un sustituto suelto viaja escapado, como en la página
+    r = ana.http.post(f"/api/ordenes/{o['id']}/editar", content=cuerpo, headers={**ana.cabeceras, "Content-Type": "application/json"})
+    assert r.status_code in (200, 422), r.text
+    [despues] = ana.hoja()
+    if r.status_code == 422:
+        assert despues == o
+    elif despues["campos"][campo]:
+        assert despues["campos"][campo].isprintable() and len(despues["campos"][campo]) <= 160
+    assert ana.get("/libro/2026-12").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "cuerpo",
+    [
+        {},
+        {"dia": HOY, "envio": "x", "ordenes": [leida()]},
+        {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": []},
+        {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": [leida()] * 61},
+        {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": [leida()], "persona_id": 1},
+        {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": [leida() | {"estado": "revisado"}]},
+        {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": [leida(bruto="abc")]},
+        {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": [leida(numero="ORA-1")]},
+        {"dia": HOY, "envio": str(uuid.uuid4()), "ordenes": "Iñaki Peñaranda"},
+    ],
+    ids=range(9),
+)
+def prueba_cuerpos_mal_hechos(ana, cuerpo):
+    r = ana.post("/registrar", cuerpo)
+    assert r.status_code == 422 and ana.hoja() == []
+    assert "Peñaranda" not in r.text  # el error no repite lo que llegó
+
+
+@pytest.mark.parametrize("crudo", [b"", b"{", b"null", b"[]", b"\xff\xfe", b"[" * 5000])
+def prueba_json_roto(ana, crudo):
+    r = ana.http.post("/api/ordenes/registrar", content=crudo, headers={**ana.cabeceras, "Content-Type": "application/json"})
+    assert r.status_code == 422
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(campo=st.sampled_from(["fecha", "hora", "numero", "cliente", "bruto", "neto"]), texto=st.text(max_size=200))
+def prueba_leer_valor_nunca_falla_de_otra_forma(campo, texto):
+    try:
+        valor = leer_valor(campo, texto)
+    except ValueError:
+        return
+    assert valor is None or campo != "cliente" or (valor.isprintable() and valor == " ".join(valor.split()))
+
+
+def prueba_un_dia_tiene_tope(ana, monkeypatch):
+    monkeypatch.setattr("core.ordenes.almacen.TOPE_POR_DIA", 3)
+    assert ana.registrar(*[leida(f"ORA-27800{i}") for i in range(3)]).status_code == 200
+    assert ana.registrar(leida("ORA-278009")).status_code == 409 and len(ana.hoja()) == 3
+
+
+# ---------- la captura y el lector
+
+_FORMA = b'{"ancho":1,"alto":1,"avisos":[],"ordenes":[{"campos":%s,"impuestos":null,"dudas":[],"franja":[0,1]}]}'
+DATO_MALO = _FORMA % b'{"cliente":"Secreto Uno","bruto":"abc"}'
+
+
+@pytest.mark.parametrize("tipo", ["multipart/form-data; boundary=x", "application/json", "text/html", "image/svg+xml", "image/gif", ""])
+def prueba_solo_imagenes_y_nunca_formularios(ana, lector, tipo):
+    assert ana.leer(tipo=tipo).status_code == 415 and lector.recibido == []
+
+
+def prueba_captura_muy_pesada(ana, lector):
+    assert ana.leer(b"x" * 1_000_001).status_code == 413
+    r = ana.http.post("/api/ordenes/leer", content=(b"x" * 100_000 for _ in range(11)),
+                      headers={**ana.cabeceras, "Content-Type": "image/png", "X-Dia": HOY})  # fmt: skip
+    assert r.status_code == 413 and lector.recibido == []  # sin decir cuánto pesa, también se corta
+    assert ana.leer(b"x" * 1_000_000).status_code == 200
+
+
+def prueba_sin_lector_lo_demas_sigue(ana):
+    r = ana.leer()  # no hay nadie en el socket
+    assert r.status_code == 503 and "vuelve" in r.json()["error"].lower()
+    assert ana.registrar().status_code == 200 and len(ana.hoja()) == 1
+
+
+@pytest.mark.parametrize(
+    "respuesta,estado",
+    [
+        (None, 503),
+        (b"", 503),
+        (b"no es json", 503),
+        (b'{"fallo": true}', 503),
+        (b"[]", 503),
+        (b'{"error": "La imagen esta danada"}', 422),
+        (DATO_MALO, 503),
+        (b'{"ancho":1,"alto":1,"avisos":[],"ordenes":[{"campos":{"cliente":5},"impuestos":null,"dudas":[],"franja":[0,1]}]}', 503),
+        (b'{"ancho":1,"alto":1,"avisos":[],"ordenes":[{}]}', 503),
+    ],
+    ids=range(9),
+)  # fmt: skip
+def prueba_el_lector_contesta_mal(ana, lector, caplog, respuesta, estado):
+    lector.respuesta = respuesta
+    with caplog.at_level(logging.DEBUG):
+        r = ana.leer()
+    assert r.status_code == estado, r.text
+    assert "Secreto" not in caplog.text + r.text
+
+
+def prueba_la_sexta_captura_en_fila_se_rechaza(ana, lector, calculadora):
+    """En un solo bucle de eventos, como corre en el servidor."""
+    seguir = threading.Event()
+    lector.antes_de_contestar = lambda: seguir.wait(10)
+    cabeceras = {**ana.cabeceras, "Content-Type": "image/png", "X-Dia": HOY}
+
+    async def probar():
+        transporte = httpx.ASGITransport(calculadora.app)
+        async with httpx.AsyncClient(transport=transporte, base_url="http://calculadora.test", cookies=ana.http.cookies) as c:
+            pedidos = [asyncio.create_task(c.post("/api/ordenes/leer", content=b"x", headers=cabeceras)) for _ in range(8)]
+            while sum(p.done() for p in pedidos) < 3:
+                await asyncio.sleep(0.01)
+            hoja = await c.get("/api/ordenes/hoja/" + HOY, headers=ana.cabeceras)  # con la fila llena, lo demás contesta
+            seguir.set()
+            return hoja.status_code, sorted([(await p).status_code for p in pedidos])
+
+    assert asyncio.run(probar()) == (200, [200] * 5 + [503] * 3)
+
+
+# ---------- lo que no debe salir
+
+
+def prueba_un_fallo_inesperado_no_cuenta_nada(ana, servicio, caplog, monkeypatch):
+    def romper(*_, **__):
+        raise RuntimeError("cliente Iñaki Peñaranda 107100")
+
+    monkeypatch.setattr(servicio.almacen, "registrar", romper)
+    with caplog.at_level(logging.DEBUG):
+        r = ana.registrar()
+    assert r.status_code == 500 and "Peñaranda" not in r.text + caplog.text
+    assert "RuntimeError en prueba_rutas.py:" in caplog.text
+
+
+def prueba_la_bitacora_no_lleva_clientes_ni_ordenes_ni_valores(ana, servicio):
+    ana.registrar()
+    [o] = ana.hoja()
+    ana.post(f"/{o['id']}/editar", {"version": 1, "campo": "cliente", "valor": "Zutano Centinela"})
+    ana.post(f"/{o['id']}/estado", {"version": 2, "revisado": True})
+    ana.get("/libro/2026-12")
+    ana.post(f"/{o['id']}/borrar", {"version": 3})
+    with sqlite3.connect(servicio.almacen._base.archivo) as cx:
+        filas = cx.execute("SELECT quien, accion, detalle FROM bitacora").fetchall()
+    acciones = [f[1] for f in filas]
+    assert acciones == ["llave_creada", "equipo_activado", "registradas", "editada cliente", "revisada", "libro_descargado", "borrada"]
+    assert not any(x in str(filas) for x in ("Centinela", "Peñaranda", "278001", "107100"))
+
+
+def prueba_lo_borrado_no_queda_escrito_en_la_base(ana, servicio):
+    ana.registrar(leida(cliente="Zutano Centinela"))
+    [o] = ana.hoja()
+    carpeta = servicio.almacen._base.archivo.parent
+    assert b"Centinela" in b"".join(p.read_bytes() for p in carpeta.iterdir())
+    ana.post(f"/{o['id']}/borrar", {"version": 1})
+    servicio.almacen._base.vaciar_registro()
+    assert b"Centinela" not in b"".join(p.read_bytes() for p in carpeta.iterdir())
+
+
+def prueba_cabeceras_en_paginas_api_y_errores(ana):
+    for r in (
+        ana.http.get("/"),
+        ana.http.get("/app.js"),
+        ana.get("/hoja/" + HOY),
+        ana.http.get("/api/ordenes/hoja/x"),
+        ana.http.get("/no-existe"),
+    ):
+        h = r.headers
+        assert "default-src 'none'" in h["content-security-policy"] and "unsafe-eval" not in h["content-security-policy"]
+        assert "script-src 'self';" in h["content-security-policy"]
+        assert (h["x-content-type-options"], h["x-frame-options"], h["referrer-policy"]) == ("nosniff", "DENY", "no-referrer")
+    assert ana.get("/hoja/" + HOY).headers["cache-control"] == "no-store"
+    assert ana.get("/libro/2026-12").headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("ruta", ["/docs", "/redoc", "/openapi.json"])
+def prueba_la_documentacion_no_es_publica(ana, ruta):
+    assert ana.http.get(ruta).status_code == 404
+
+
+@pytest.mark.parametrize("pin", ["ñ", "１２３４", "\u0000", "é" * 12])
+def prueba_un_pin_con_tildes_se_rechaza_sin_fallar(equipo, pin):
+    r = equipo["sin_pin"].http.post("/api/acceso", json={"pin": pin})
+    assert r.status_code == 401 and r.json()["error"] == "pin_incorrecto"
+
+
+# ---------- tres meses
+
+
+@pytest.mark.parametrize(
+    "hoy,primero", [("2026-12-15", "2026-10-01"), ("2027-01-01", "2026-11-01"), ("2027-02-28", "2026-12-01"), ("2028-02-29", "2027-12-01")]
+)
+def prueba_se_guardan_el_mes_en_curso_y_los_dos_anteriores(hoy, primero):
+    assert primer_dia_guardado(date.fromisoformat(hoy)) == date.fromisoformat(primero)
+
+
+def prueba_purga_justo_en_el_limite(ana, servicio):
+    for dia, numero in (("2026-10-01", "ORA-278001"), ("2026-10-31", "ORA-278002"), ("2026-11-01", "ORA-278003"), (HOY, "ORA-278004")):
+        assert ana.registrar(leida(numero), dia=dia).status_code == 200
+    assert servicio.almacen.purgar() == 0
+    servicio.almacen._reloj = lambda: datetime(2026, 12, 31, 23, 59, tzinfo=COLOMBIA)
+    assert servicio.almacen.purgar() == 0
+    servicio.almacen._reloj = lambda: datetime(2027, 1, 1, 0, 0, tzinfo=COLOMBIA)
+    assert servicio.almacen.purgar() == 2
+    with sqlite3.connect(servicio.almacen._base.archivo) as cx:
+        assert [n for (n,) in cx.execute("SELECT numero FROM ordenes ORDER BY numero")] == ["ORA-278003", "ORA-278004"]
+
+
+@pytest.mark.parametrize("hoy,avisa", [("2026-12-24", False), ("2026-12-25", True), ("2026-12-31", True), ("2027-01-01", False)])
+def prueba_el_aviso_sale_la_ultima_semana(hoy, avisa):
+    assert (mes_por_borrar(date.fromisoformat(hoy)) is not None) == avisa
+
+
+def prueba_el_aviso_es_para_la_jefa_y_solo_si_hay_que_borrar(equipo, monkeypatch):
+    equipo["ana"].registrar(leida("ORA-278001"), dia="2026-10-20")
+    assert equipo["jefa"].get("/sesion").json()["borrado"] is None
+    monkeypatch.setattr("core.ordenes.rutas.ahora", lambda: datetime(2026, 12, 28, 9, tzinfo=COLOMBIA))
+    assert equipo["jefa"].get("/sesion").json()["borrado"] == {"mes": "2026-10", "cuando": "2027-01-01", "ordenes": 1}
+    assert equipo["ana"].get("/sesion").json()["borrado"] is None
+
+
+def prueba_la_hora_es_la_de_colombia():
+    assert tiempo.COLOMBIA.utcoffset(None).total_seconds() == -5 * 3600

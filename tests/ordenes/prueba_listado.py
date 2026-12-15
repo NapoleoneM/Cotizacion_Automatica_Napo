@@ -1,0 +1,288 @@
+import random
+from datetime import date
+
+import pytest
+from capturas_sinteticas import VARIANTES_EFFI, Estilo, dibujar, dibujar_effi, inventar, variantes
+
+from core.ordenes.dominio.modelos import CAMPOS
+from core.ordenes.dominio.validacion import Contexto, validar
+from core.ordenes.lectura.cajas import Caja, Vista
+from core.ordenes.lectura.listado import _ortografia, leer_listado, lugares_por_leer
+
+DIA = date(2026, 12, 15)
+
+
+def captura(semilla, n=6, **estilo):
+    azar = random.Random(semilla)
+    return dibujar(inventar(n, azar, DIA), azar, Estilo(**estilo))
+
+
+def cajas(hoja):
+    return [Caja(*c) for c in hoja.cajas]
+
+
+def vista(hoja, cajas_=None, *, lineas=True, sin_leer=()):
+    ancho, alto = hoja.imagen.size
+    return Vista(
+        tuple(cajas(hoja) if cajas_ is None else cajas_),
+        ancho,
+        alto,
+        tuple(hoja.lineas) if lineas else (),
+        tuple(sin_leer),
+    )
+
+
+def callados(lectura, verdad):
+    """Valores equivocados que nadie marcaría: lo único que esta lectura no puede permitirse."""
+    por_numero = {v["numero"]: v for v in verdad}
+    malos = []
+    for leida in lectura.ordenes:
+        # Sin número, se compara con la orden real que más se le parezca (la fila ya avisa que le falta).
+        real = por_numero.get(leida.orden.numero) or max(
+            verdad, key=lambda v: sum(getattr(leida.orden, c) == v[c] for c in ("cliente", "hora", "bruto", "neto"))
+        )
+        alertas = (*leida.dudas, *validar(leida.orden, Contexto(DIA, leida.impuestos)))
+        marcados = {campo for a in alertas for campo in a.campos}
+        for campo in CAMPOS:
+            valor = getattr(leida.orden, campo)
+            if valor is not None and valor != real[campo] and campo not in marcados:
+                malos.append((leida.orden.numero, campo, valor, real[campo]))
+    return malos
+
+
+@pytest.mark.parametrize("nombre", list(variantes()))
+def prueba_lee_todas_las_variantes_completas(nombre):
+    for semilla in range(12):
+        azar = random.Random(semilla)
+        hoja = dibujar(inventar(azar.randint(1, 9), azar, DIA), azar, variantes()[nombre])
+        lectura = leer_listado(vista(hoja))
+        assert [{c: getattr(o.orden, c) for c in CAMPOS} for o in lectura.ordenes] == [{c: v[c] for c in CAMPOS} for v in hoja.ordenes]
+        assert [o.impuestos for o in lectura.ordenes] == [v["impuestos"] for v in hoja.ordenes]
+        assert not any(o.dudas for o in lectura.ordenes)
+
+
+@pytest.mark.parametrize("lineas", [True, False])
+def prueba_recortada_por_cualquier_lado_no_calla_errores(lineas):
+    for semilla in range(400):
+        azar = random.Random(semilla)
+        corte = tuple(azar.choice((0, azar.randint(0, m))) for m in (600, 120, 700, 120))
+        hoja = captura(semilla, azar.randint(1, 7), recorte=corte, rotulos=azar.random() < 0.6, ancla_abajo=azar.random() < 0.4)
+        assert callados(leer_listado(vista(hoja, lineas=lineas)), hoja.ordenes) == [], (semilla, corte)
+
+
+@pytest.mark.parametrize("lineas", [True, False])
+def prueba_si_el_lector_pierde_trozos_no_calla_errores(lineas):
+    for semilla in range(400):
+        azar = random.Random(semilla)
+        hoja = captura(semilla, azar.randint(1, 7), rotulos=azar.random() < 0.6, ancla_abajo=azar.random() < 0.4)
+        quedan, perdidas = [], []
+        for c in cajas(hoja):
+            (quedan if azar.random() > 0.08 else perdidas).append(c)
+        lectura = leer_listado(vista(hoja, quedan, lineas=lineas, sin_leer=perdidas))
+        assert callados(lectura, hoja.ordenes) == [], semilla
+
+
+def prueba_si_se_pierde_el_numero_la_fila_queda_sin_numero_y_no_se_mezcla():
+    for semilla in range(60):
+        hoja = captura(semilla, 5)
+        perdido = hoja.ordenes[semilla % 5]["numero"]
+        lectura = leer_listado(vista(hoja, [c for c in cajas(hoja) if c.texto != perdido]))
+        assert [o.orden.numero for o in lectura.ordenes] == [None if v["numero"] == perdido else v["numero"] for v in hoja.ordenes]
+        assert [o.orden.cliente for o in lectura.ordenes] == [v["cliente"] for v in hoja.ordenes]
+
+
+def prueba_sin_lineas_y_con_la_orden_abajo_todas_las_filas_avisan():
+    """Si la orden no abre su fila y no hay líneas, no hay cómo saber dónde empieza cada una."""
+    lectura = leer_listado(vista(captura(1, ancla_abajo=True), lineas=False))
+    assert all("fila_insegura" in {d.codigo for d in o.dudas} for o in lectura.ordenes)
+    assert any("dónde empieza" in a for a in lectura.avisos)
+
+
+def prueba_una_orden_ilegible_no_desaparece():
+    hoja = captura(3)
+    sucias = [Caja(c.texto.replace("ORA-2", "ORA-B"), c.x0, c.y0, c.x1, c.y1) for c in cajas(hoja)]
+    lectura = leer_listado(vista(hoja, sucias))
+    assert len(lectura.ordenes) == len(hoja.ordenes)
+    assert all(o.orden.numero is None for o in lectura.ordenes)
+
+
+def prueba_poca_confianza_y_numero_lejano_avisan():
+    hoja = captura(5)
+    numero = hoja.ordenes[2]["numero"]
+    dudosas = []
+    for c in cajas(hoja):
+        if c.texto == numero:
+            c = Caja("ORA-9" + numero[5:], c.x0, c.y0, c.x1, c.y1)
+        elif c.texto == hoja.ordenes[0]["cliente"]:
+            c = Caja(c.texto, c.x0, c.y0, c.x1, c.y1, 0.6)
+        dudosas.append(c)
+    lectura = leer_listado(vista(hoja, dudosas))
+    assert "numero_lejano" in {d.codigo for d in lectura.ordenes[2].dudas}
+    assert ("dudoso", ("cliente",)) in {(d.codigo, d.campos) for d in lectura.ordenes[0].dudas}
+
+
+def prueba_captura_sin_ordenes_lo_dice():
+    for vacia in ([], [Caja("Calculadora", 0, 0, 90, 20)], [Caja("   ", 0, 0, 9, 9)]):
+        lectura = leer_listado(Vista(tuple(vacia), 100, 100))
+        assert lectura.ordenes == () and lectura.avisos
+
+
+def prueba_el_lugar_de_cada_dato_queda_para_resaltarlo():
+    hoja = captura(8)
+    for leida in leer_listado(vista(hoja)).ordenes:
+        assert set(CAMPOS) <= set(leida.lugares)
+
+
+def _con(condicion, **estilo):
+    """La primera captura de una sola orden que cumpla la condición."""
+    return next(h for s in range(500) if condicion((h := captura(s, 1, **estilo)).ordenes[0]))
+
+
+def prueba_cinco_valores_sin_rotulo_cuadran_mal_y_avisan():
+    """Sin descuento ni impuestos, perder el «0,00» del descuento deja cinco valores que también cuadran, corridos."""
+    hoja = _con(lambda v: v["descuento"] == 0 and v["impuestos"] == 0, rotulos=False)
+    quedan = cajas(hoja)
+    quedan.remove(next(c for c in quedan if c.texto == "$ 0,00"))
+    leida = leer_listado(vista(hoja, quedan)).ordenes[0]
+    assert leida.orden.descuento == hoja.ordenes[0]["bruto"]  # el valor corrido: justo lo que nadie debe creer
+    assert {"bruto", "descuento", "subtotal", "neto"} <= {c for d in leida.dudas for c in d.campos}
+
+
+def prueba_la_fecha_de_entrega_no_reemplaza_a_la_de_creacion():
+    hoja = captura(4, 1)
+    leida = leer_listado(vista(hoja, [c for c in cajas(hoja) if not c.texto.startswith("Creación")])).ordenes[0]
+    assert (leida.orden.fecha, leida.orden.hora) == (None, None)
+
+
+def prueba_una_fila_que_llega_al_borde_avisa():
+    completa = leer_listado(vista(captura(6, 3)))
+    assert not any(o.dudas for o in completa.ordenes)
+    abajo = leer_listado(vista(captura(6, 3, recorte=(0, 0, 0, 125))))
+    arriba = leer_listado(vista(captura(6, 3, recorte=(0, 135, 0, 0))))
+    assert [["fila_cortada" in {d.codigo for d in o.dudas} for o in x.ordenes] for x in (abajo, arriba)] == [
+        [False, False, True],
+        [True, False, False],
+    ]
+
+
+def prueba_una_direccion_suelta_no_pasa_por_cliente():
+    hoja = captura(2, 1)
+    orden = hoja.ordenes[0]
+    direccion = next(c for c in cajas(hoja) if c.texto.startswith("Calle"))
+    ajenas = [c for c in cajas(hoja) if not (abs(c.x0 - direccion.x0) < 5 and c.y0 > 100 and c.texto != "Cliente")]
+    ajenas = [c for c in ajenas if c.texto != orden["cliente"]]
+    ajenas.append(Caja("Manzana 3 casa 14", direccion.x0, direccion.y0, direccion.x1, direccion.y1))
+    leida = leer_listado(vista(hoja, ajenas)).ordenes[0]
+    assert "cliente" in {c for d in leida.dudas for c in d.campos}
+
+
+def effi(semilla, n=1, **opciones):
+    azar = random.Random(semilla)
+    return dibujar_effi(inventar(n, azar, DIA), azar, **opciones)
+
+
+@pytest.mark.parametrize("nombre", list(VARIANTES_EFFI))
+def prueba_lee_la_forma_real_de_effi(nombre):
+    for semilla in range(60):
+        n = 1 + semilla % 4
+        hoja = effi(semilla, n, **VARIANTES_EFFI[nombre])
+        lectura = leer_listado(vista(hoja, lineas=VARIANTES_EFFI[nombre].get("lineas", True)))
+        assert [{c: getattr(o.orden, c) for c in CAMPOS} for o in lectura.ordenes] == [{c: v[c] for c in CAMPOS} for v in hoja.ordenes], (
+            semilla
+        )
+        esperadas = [{"sin_descuento"} if not v["descuento"] else set() for v in hoja.ordenes]
+        assert [{d.codigo for d in o.dudas} for o in lectura.ordenes] == esperadas, semilla
+
+
+def prueba_forma_real_recortada_o_con_trozos_perdidos_no_calla_errores():
+    for semilla in range(600):
+        azar = random.Random(semilla)
+        hoja = effi(semilla, azar.randint(1, 4), encabezado=azar.random() < 0.3, partida=azar.random() < 0.7)
+        ancho, alto = hoja.imagen.size
+        arriba, abajo = (azar.choice((0, 0, azar.randint(0, 90))) for _ in range(2))
+        quedan, perdidas = [], []
+        for c in cajas(hoja):
+            if c.y1 <= arriba + 5 or c.y0 >= alto - abajo - 5:
+                continue
+            c = Caja(c.texto, c.x0, max(c.y0, arriba) - arriba, c.x1, min(c.y1, alto - abajo) - arriba)
+            (quedan if azar.random() > 0.05 else perdidas).append(c)
+        rayas = tuple(y - arriba for y in hoja.lineas if arriba < y < alto - abajo) if azar.random() < 0.6 else ()
+        lectura = leer_listado(Vista(tuple(quedan), ancho, alto - arriba - abajo, rayas, tuple(perdidas)))
+        assert callados(lectura, hoja.ordenes) == [], (semilla, arriba, abajo)
+
+
+def prueba_un_renglon_de_totales_perdido_no_se_toma_por_cero():
+    """Si el descuento existe y el lector no lo ve ni como mancha, el hueco entre renglones lo delata."""
+    for semilla in range(80):
+        hoja = effi(semilla, 1)
+        if not hoja.ordenes[0]["descuento"]:
+            continue
+        for campo, rotulo in (("descuento", "Descuento"), ("bruto", "Total bruto")):
+            leida = leer_listado(vista(hoja, [c for c in cajas(hoja) if not c.texto.startswith(rotulo)])).ordenes[0]
+            assert getattr(leida.orden, campo) is None
+
+
+def prueba_dos_lecturas_distintas_avisan_y_no_corrigen():
+    hoja = effi(3, 2)
+    bueno = hoja.ordenes[1]
+
+    def otra(trozos):
+        return [c.texto.replace(bueno["numero"], bueno["numero"][:-1] + "0").replace(f"{DIA:%m-%d}", "12-16") for c in trozos]
+
+    assert bueno["numero"][-1] != "0"
+    lectura = leer_listado(vista(hoja), otra)
+    assert lectura.ordenes[1].orden.numero == bueno["numero"]
+    assert {("dos_lecturas", ("numero",)), ("dos_lecturas", ("fecha",))} <= {(d.codigo, d.campos) for d in lectura.ordenes[1].dudas}
+    iguales = leer_listado(vista(hoja), lambda trozos: [c.texto for c in trozos])
+    assert not any(d.codigo == "dos_lecturas" for o in iguales.ordenes for d in o.dudas)
+
+
+@pytest.mark.parametrize(
+    ("leido", "queda"),
+    [
+        ("Óscar lván Ríos", "Óscar Iván Ríos"), ("MARlA DEL PlLAR MUÑOZ", "MARIA DEL PILAR MUÑOZ"), ("MigueI ViIla", "Miguel Villa"),
+        ("Distribuciones EI Ñandú", "Distribuciones El Ñandú"), ("Gūiza", "Güiza"), ("Llanos Iriarte", "Llanos Iriarte"),
+        ("Juan Pablo II", "Juan Pablo II"), ("luz elena", "luz elena"), ("INVERSIONES AI SAS", "INVERSIONES AI SAS"),
+    ],
+)  # fmt: skip
+def prueba_la_i_y_la_ele_se_resuelven_por_la_palabra(leido, queda):
+    assert _ortografia(leido) == queda
+
+
+def prueba_letras_y_signos_raros_en_el_nombre_avisan():
+    for nombre, raro in (
+        ("Ana Łucia", True),
+        ("Pe§aranda", True),
+        ("Mar1a Ruiz", True),
+        ("O'Neill & Cía. S.A.S.", False),
+        ("Müller", False),
+    ):
+        hoja = effi(4, 1)
+        cambiadas = [
+            Caja(nombre, c.x0, c.y0, c.x1, c.y1) if c.texto in hoja.ordenes[0]["cliente"] and len(c.texto) > 4 else c for c in cajas(hoja)
+        ]
+        codigos = {d.codigo for d in leer_listado(vista(hoja, cambiadas)).ordenes[0].dudas}
+        assert bool(codigos & {"cliente_raro", "cliente_mezclado"}) is raro, nombre
+
+
+def prueba_no_se_leen_las_columnas_que_sobran():
+    hoja = captura(2, 4)
+    lugares, leidas = cajas(hoja), []
+    while siguientes := lugares_por_leer(lugares, leidas):
+        leidas += siguientes
+    textos = {c.texto for c in leidas}
+    assert not textos & {"PRINCIPAL", "Mostrador 424", "Vigente"}
+    assert {v["numero"] for v in hoja.ordenes} | {v["cliente"] for v in hoja.ordenes} <= textos
+    sin_titulos = list(cajas(effi(2, 2)))
+    leidas = []
+    while siguientes := lugares_por_leer(sin_titulos, leidas):
+        leidas += siguientes
+    assert len(leidas) == len(sin_titulos)
+
+
+def prueba_la_casilla_de_la_izquierda_no_es_un_dato_perdido():
+    hoja = effi(5, 1)
+    casilla = Caja("", 20, 12, 36, 28, 0.0)
+    en_medio = Caja("", 900, 12, 960, 28, 0.0)
+    assert "sin_leer" not in {d.codigo for d in leer_listado(vista(hoja, sin_leer=[casilla])).ordenes[0].dudas}
+    assert "sin_leer" in {d.codigo for d in leer_listado(vista(hoja, sin_leer=[en_medio])).ordenes[0].dudas}

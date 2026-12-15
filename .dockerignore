@@ -6,3 +6,10 @@ venv/
 *.md
 .git/
 archivo/
+datos/
+tests/
+tools/*
+!tools/quitar_pila_ejecutable.py
+.local/
+.env*
+pyproject.toml

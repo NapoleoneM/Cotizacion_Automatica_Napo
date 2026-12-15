@@ -16,6 +16,7 @@ import hmac
 import secrets
 import logging
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -34,6 +35,7 @@ from core.turnos import (
     _semana_actual,
 )
 from core import almacen
+from core.ordenes import rutas as ordenes
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("calculadora_napo")
@@ -41,7 +43,8 @@ log = logging.getLogger("calculadora_napo")
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
 
-app = FastAPI(title="Calculadora Napo Web", version="2.0.1-web")
+# Sin /docs ni /openapi.json: la documentación de la API no tiene por qué ser pública.
+app = FastAPI(title="Calculadora Napo Web", version="2.1.0-web", docs_url=None, redoc_url=None, openapi_url=None)
 
 # --- Caché de precios en memoria (compartida por todos los usuarios) ---
 _precios = {"datos": None, "hora": None, "tarifas_faltantes": [], "tarifas_gramo": None, "calidades_tienda": []}
@@ -88,6 +91,32 @@ _TTL_SESION = 7 * 24 * 3600      # la sesión dura 7 días
 _GRACIA = 2                      # fallos sin penalización (errores de dedo)
 _ESPERA_BASE = 5                 # seg del primer bloqueo
 _ESPERA_TOPE = 300               # tope del bloqueo (5 min)
+
+# --- Cabeceras de seguridad de toda la app (línea base de OWASP) ---
+# Los únicos estilos en línea son los atributos style del index.html; no hay ni un script en línea.
+_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; "
+        "img-src 'self' data: blob:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+_CABECERAS = {
+    "Content-Security-Policy": _CSP,
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), display-capture=()",
+}
+if COOKIE_SECURE:
+    _CABECERAS["Strict-Transport-Security"] = "max-age=31536000"
+
+
+@app.middleware("http")
+async def _cabeceras_de_seguridad(request: Request, call_next):
+    respuesta = await call_next(request)
+    respuesta.headers.update(_CABECERAS)
+    if request.url.path.startswith("/api/"):
+        respuesta.headers.setdefault("Cache-Control", "no-store")
+    return respuesta
+
 
 # Rutas de la API que NO exigen sesión (todo lo demás bajo /api/ sí).
 # El puente de la Torre no usa cookie: se autentica con su propio token, así que
@@ -934,7 +963,7 @@ def api_torre_historial(request: Request, desde: str = "", hasta: str = ""):
 # archivo, pero pregunta antes de usarlo. StaticFiles ya manda ETag, así que
 # cuando no cambió la respuesta es un 304 sin cuerpo. Las imágenes (logo,
 # favicon) no están acá: cambian casi nunca y sí conviene que se cacheen.
-_SIN_CACHE = {"/", "/index.html", "/app.js", "/styles.css"}
+_SIN_CACHE = {"/", "/index.html", "/app.js", "/styles.css", "/ordenes.js", "/ordenes.css"}
 
 
 @app.middleware("http")
@@ -943,6 +972,9 @@ async def _revalidar_frontend(request: Request, call_next):
     if request.url.path in _SIN_CACHE:
         respuesta.headers["Cache-Control"] = "no-cache, must-revalidate"
     return respuesta
+
+
+ordenes.instalar(app, ip=_ip_cliente, segura=COOKIE_SECURE, carpeta=Path(almacen._DIR_DATOS))
 
 
 @app.get("/")

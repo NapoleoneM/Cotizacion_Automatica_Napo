@@ -15,7 +15,7 @@ PIN, PIN_JEFA = "4821", "9173"
 AHORA = datetime(2026, 12, 15, 13, 4)  # martes
 
 TARIFAS = [
-    {"calidad": c, "peso_min": 0.0, "peso_max": 500.0, "valor_gr": v, "costo_gr": v * 0.65, "usd_gr": 202, "joyerias_gr": 405000, "mayor_gr": 425000}
+    {"calidad": c, "peso_min": 0.0, "peso_max": 500.0, "valor_gr": v, "costo_gr": v * 0.65, "usd_gr": 202, "joyerias_gr": 405000, "mayor_gr": 425000}  # noqa: E501
     for c, v in (("Nacional Corriente", 532000), ("Recargo +1", 630000))
 ]  # fmt: skip
 PRECIOS = {
@@ -23,7 +23,13 @@ PRECIOS = {
     "Italiano": {f"Recargo +{n}": 460000 + n * 20000 for n in range(1, 6)},
     "Bolas": {"Lisa contado": 470000, "Diamantada contado": 490000},
 }
-EQUIPO = [("Marta", "Red social", 1), ("Pablo", "Página web", 1), ("Nora", "Red social", 2), ("Ciro", "Venta presencial", 2), ("Lía", "Soporte", 2)]
+EQUIPO = [
+    ("Marta", "Red social", 1),
+    ("Pablo", "Página web", 1),
+    ("Nora", "Red social", 2),
+    ("Ciro", "Venta presencial", 2),
+    ("Lía", "Soporte", 2),
+]
 
 
 def _tabla():
@@ -43,14 +49,29 @@ class _Fijo(datetime):
         return AHORA if tz is None else datetime.now(tz)
 
 
+def congelar_hora():
+    """Siempre es el mismo martes. Va antes de importar la app: sus módulos toman `ahora` al cargar."""
+    sys.path.insert(0, str(RAIZ))
+    from core.ordenes import tiempo
+
+    tiempo.ahora = lambda: AHORA.replace(tzinfo=tiempo.COLOMBIA)
+
+
 def crear(carpeta, **entorno):
     """Importa la app ya aislada. Devuelve el módulo."""
     os.environ.update(
-        {"ESTADO_DIR": str(carpeta), "APP_PIN": PIN, "APP_PIN_JEFA": PIN_JEFA, "PIN_COOKIE_SECURE": "0", "TORRE_TOKEN": "", "GOOGLE_CREDS": "", **entorno}
+        {
+            "ESTADO_DIR": str(carpeta),
+            "APP_PIN": PIN,
+            "APP_PIN_JEFA": PIN_JEFA,
+            "PIN_COOKIE_SECURE": "0",
+            "TORRE_TOKEN": "",
+            "GOOGLE_CREDS": "",
+            **entorno,
+        }
     )
-    sys.path.insert(0, str(RAIZ))
+    congelar_hora()
     import app as calculadora
-
     from core import almacen
 
     calculadora.obtener_precios_sheets = lambda _: {"exito": True, "datos": PRECIOS, "tarifas_faltantes": []}
