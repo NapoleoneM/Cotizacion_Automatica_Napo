@@ -26,7 +26,7 @@ from ..dominio.dinero import leer_dinero
 from ..dominio.dudas import duda
 from ..dominio.fechas import leer_fecha, leer_hora
 from ..dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Moneda, Orden
-from ..dominio.numero import leer_numero, parece_numero
+from ..dominio.numero import donde_termina, leer_numero, parece_numero
 from .cajas import Caja, Vista, en_orden, unir_intervalos
 
 CONFIANZA_MINIMA = 0.90
@@ -172,8 +172,49 @@ def _mismo_renglon(una: Caja, otra: Caja) -> bool:
     return abs(una.centro_y - otra.centro_y) <= max(una.alto, otra.alto) * 0.5
 
 
+def _separar_pegadas(cajas: list[Caja]) -> list[Caja]:
+    """Dos columnas muy juntas a veces salen como un solo texto: «ORA-275405 Wilmer Andrés» o «Creación: 2026- Principal».
+
+    Se parten donde empieza la otra columna, que se sabe por los demás renglones de esa columna."""
+    primera = min((c.y0 - c.alto for c in cajas if parece_numero(c.texto)), default=0.0)
+    quedan, salida = list(reversed(cajas)), []
+    while quedan:
+        caja = quedan.pop()
+        corte = _donde_se_pegan(caja, cajas) if caja.y0 >= primera else None
+        if corte is None:
+            salida.append(caja)
+            continue
+        letra, x = corte
+        salida.append(replace(caja, texto=caja.texto[:letra].strip(), x1=x - caja.alto * 0.2))
+        quedan.append(replace(caja, texto=caja.texto[letra:].strip(), x0=x))  # puede traer pegada otra más
+    return salida
+
+
+def _donde_se_pegan(caja: Caja, cajas: list[Caja]) -> tuple[int, float] | None:
+    """(en qué letra, en qué x) empieza la otra columna."""
+    ancho = caja.x1 - caja.x0
+    dentro = sorted(c.x0 for c in cajas if c is not caja and caja.x0 + caja.alto * 1.5 < c.x0 < caja.x1 - caja.alto)
+    fin = donde_termina(caja.texto)
+    if fin:
+        estimada = caja.x0 + ancho * fin / len(caja.texto)
+        # Entre las dos columnas hay un hueco que la cuenta por letras no ve: manda la primera columna que empieza ahí.
+        return fin, min((x for x in dentro if x > estimada - caja.alto * 2), default=estimada)
+    for x in dentro:
+        columna = [o for o in dentro if 0 <= o - x <= caja.alto * 0.3]
+        if len(columna) < 2:
+            continue
+        ideal = (x - caja.x0) / ancho * len(caja.texto)
+        # Un espacio, o un guion pegado a una letra, cerca de donde cae la columna.
+        posibles = [
+            m.end() for m in re.finditer(r"\s+|-(?=[^\W\d_])", caja.texto) if abs(m.end() - ideal) <= max(2.5, len(caja.texto) * 0.12)
+        ]
+        if posibles:
+            return min(posibles, key=lambda i: abs(i - ideal)), x
+    return None
+
+
 def leer_listado(vista: Vista, releer: Releer | None = None) -> Lectura:
-    cajas = [c for c in vista.cajas if c.texto.strip()]
+    cajas = _separar_pegadas([c for c in vista.cajas if c.texto.strip()])
     anclas = _anclas(cajas)
     if not anclas:
         return Lectura(avisos=("No encontré ninguna orden ORA- en la captura.",))
@@ -352,6 +393,12 @@ def _nombrar_por_contenido(columnas: list[_Columna], cajas: list[Caja], derecha:
         siguientes[0].titulo = "cliente"
 
 
+def _algo_suelto_junto_al_numero(cajas: list[Caja], anclas: list[Caja], cliente: list[Caja]) -> bool:
+    """Un texto pegado al número que no quedó en la celda del cliente: pudo ser el comienzo del nombre."""
+    otras = [c for c in cajas if c not in anclas and c not in cliente and any(letra.isalpha() for letra in c.texto)]
+    return any(_mismo_renglon(a, c) and a.centro_x < c.centro_x and c.x0 < a.x1 + a.alto for a in anclas for c in otras)
+
+
 def _leer_fila(vista: Vista, cajas: list[Caja], banda: _Banda, anclas: list[Caja], columnas: list[_Columna]) -> OrdenLeida:
     hallazgos = _Hallazgos(vista.ancho, vista.alto)
     for ancla in anclas:
@@ -362,6 +409,8 @@ def _leer_fila(vista: Vista, cajas: list[Caja], banda: _Banda, anclas: list[Caja
         return en_orden(c for c in cajas if zona and zona.x0 <= c.centro_x <= zona.x1)
 
     _cliente(de("cliente"), hallazgos, anclas)
+    if _algo_suelto_junto_al_numero(cajas, anclas, de("cliente")):
+        hallazgos.dudar("cliente_partido", "cliente")
     _fecha_y_hora(de("fecha") or en_orden(cajas), hallazgos)
     _totales(de("totales"), en_orden(cajas), hallazgos, anclas[0] if len(anclas) == 1 else None, entera=banda.segura and not banda.cortada)
     dudas = [*hallazgos.dudas, *_dudas_de_la_fila(vista, banda, columnas)]
@@ -455,15 +504,14 @@ def _letras_raras(nombre: str) -> bool:
     return any(c.isalpha() and not _COMUNES.match(c) for c in nombre) or bool(_RAROS.search(nombre))
 
 
-_TIENDA = re.compile(r"\b(?:(usa|us|eeuu)|colombia)$")
+_TIENDA = re.compile(r"\bjoyas (?:(usa|us|eeuu)|colombia)$")
 
 
 def _moneda_de_la_tienda(cajas: list[Caja]) -> Moneda | None:
     """La columna junto al número termina con la tienda: «Joyas USA» o «Joyas Colombia» (visto en 4 de 5 capturas reales).
 
-    Si sale más de una, manda la que dice «Joyas». Si aun así no es una sola, no se sabe."""
-    vistas = [(("joyas" in texto), bool(m.group(1))) for c in cajas if (m := _TIENDA.search(texto := _plano(c.texto)))]
-    dolares = {usa for joyas, usa in vistas if joyas} or {usa for _, usa in vistas}
+    Solo vale con «Joyas» delante: una ciudad también termina en «Colombia». Si no se lee, decide el valor."""
+    dolares = {bool(m.group(1)) for c in cajas if (m := _TIENDA.search(_plano(c.texto)))}
     return (Moneda.USD if dolares.pop() else Moneda.COP) if len(dolares) == 1 else None
 
 

@@ -22,5 +22,12 @@ def parece_numero(texto: str) -> bool:
     return bool(_PARECIDO.search(texto))
 
 
+def donde_termina(texto: str) -> int | None:
+    """Si el texto empieza por el número de la orden y sigue con letras, dónde termina el número. El motor a veces los junta."""
+    m = _PARECIDO.match(texto.lstrip())
+    fin = m.end() + len(texto) - len(texto.lstrip()) if m else 0
+    return fin if m and sum(c.isalpha() for c in texto[fin:]) > 1 else None
+
+
 def es_numero(texto: str | None) -> bool:
     return bool(texto and NUMERO.fullmatch(texto) and texto.isascii())

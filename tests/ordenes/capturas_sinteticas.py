@@ -163,7 +163,7 @@ def dibujar_effi(
     Fechas · sucursal · orden · cliente · entrega · totales, con la orden arriba, la fecha partida en el guion y sin los
     renglones de totales que valen cero.
     """
-    ancho = 1400
+    ancho = round(1400 * max(1, letra / 17))  # como en el navegador: con más zoom las columnas crecen, no se montan
     fuente = ImageFont.truetype(FUENTES[0], letra)
     negrilla = ImageFont.truetype(FUENTES[0].replace("-Regular", "-Bold"), letra)
     renglon = round(letra * 1.33)

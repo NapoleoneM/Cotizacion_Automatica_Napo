@@ -59,3 +59,16 @@ def prueba_el_digito_del_numero_no_se_pega_al_nombre_sin_avisar(lector, ancho):
     hoja.imagen.crop((0, 0, ancho, hoja.imagen.size[1])).save(salida, "PNG")
     abierta = lector.leer(salida.getvalue(), lugares_por_leer)
     assert callados(leer_listado(abierta.vista, abierta.releer), hoja.ordenes) == []
+
+
+@pytest.mark.parametrize(("letra", "semilla", "encabezado"), [(15, 4, True), (16, 3, False), (17, 2, True), (20, 1, False), (22, 5, True)])
+def prueba_con_mas_zoom_tampoco_se_pierde_el_cliente(lector, letra, semilla, encabezado):
+    """El motor junta el número con el nombre cuando las columnas quedan cerca (revisión del 2026-12-15)."""
+    azar = random.Random(semilla)
+    hoja = dibujar_effi(inventar(3, azar, DIA), azar, letra=letra, encabezado=encabezado)
+    salida = io.BytesIO()
+    hoja.imagen.save(salida, "PNG")
+    abierta = lector.leer(salida.getvalue(), lugares_por_leer)
+    lectura = leer_listado(abierta.vista, abierta.releer)
+    assert callados(lectura, hoja.ordenes) == []
+    assert [o.orden.cliente is not None for o in lectura.ordenes] == [True] * 3

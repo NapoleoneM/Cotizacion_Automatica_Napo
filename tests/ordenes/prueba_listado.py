@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -7,7 +8,7 @@ from capturas_sinteticas import VARIANTES_EFFI, Estilo, dibujar, dibujar_effi, e
 from core.ordenes.dominio.modelos import CAMPOS
 from core.ordenes.dominio.validacion import Contexto, validar
 from core.ordenes.lectura.cajas import Caja, Vista
-from core.ordenes.lectura.listado import _moneda_de_la_tienda, _ortografia, leer_listado, lugares_por_leer
+from core.ordenes.lectura.listado import _moneda_de_la_tienda, _ortografia, _separar_pegadas, leer_listado, lugares_por_leer
 
 PLATA = ("Total bruto", "Descuento", "Subtotal", "Impuestos", "Total neto")
 DIA = date(2026, 12, 15)
@@ -417,7 +418,7 @@ def prueba_la_tienda_dice_la_moneda_de_cada_orden():
     [
         (["Joyas USA"], "USD"), (["Joyas Colombia"], "COP"), (["Joyas US"], "USD"), (["JOYAS EEUU"], "USD"),
         (["Shopify US", "Joyas Colombia"], "COP"), (["Bogotá Colombia", "Joyas USA"], "USD"),  # manda la que dice «Joyas»
-        (["Bogotá Colombia"], "COP"), (["Miami USA", "Bogotá Colombia"], None), (["Mostrador"], None), ([], None),
+        (["Bogotá Colombia"], None), (["Envío US"], None), (["Joyas USA", "Joyas Colombia"], None), (["Mostrador"], None), ([], None),
         (["USA Principal"], None), (["Causa"], None), (["Colombiana"], None),
     ],
 )  # fmt: skip
@@ -447,3 +448,58 @@ def prueba_numeros_en_el_nombre_avisan():
     assert "cliente_mezclado" in con("4 Lucía Ocampo", primero.x0)
     assert "cliente_mezclado" in con("Lucía Ocampo", ancla.x1 - 10)  # encima del número, aunque el dígito se lea como letra
     assert not con("Lucía Ocampo", primero.x0)
+
+
+def _pegar(hoja, columnas):
+    """Las cajas de dos columnas vecinas, en un mismo renglón, salen como una sola: así las entrega el motor a veces."""
+    quedan = cajas(hoja)
+    for izquierda, derecha in columnas:
+        for una in [c for c in quedan if abs(c.x0 - izquierda) < 2]:
+            otra = next((c for c in quedan if abs(c.x0 - derecha) < 2 and abs(c.y0 - una.y0) < 6), None)
+            if otra:
+                quedan = [c for c in quedan if c is not una and c is not otra]
+                quedan.append(Caja(f"{una.texto} {otra.texto}", una.x0, min(una.y0, otra.y0), otra.x1, max(una.y1, otra.y1)))
+    return quedan
+
+
+@pytest.mark.parametrize("letra", [13, 15, 17, 20])
+@pytest.mark.parametrize("pegadas", [("numero", "cliente"), ("fecha", "tienda")], ids="-".join)
+def prueba_dos_columnas_pegadas_por_el_motor_se_separan(pegadas, letra):
+    """Con las columnas cerca, el motor entrega «ORA-275405 Wilmer Andrés» en una sola caja y se perdía el cliente."""
+    comienzo = {"numero": "ORA-", "cliente": "CC ", "fecha": "Creación", "tienda": "Principal"}
+    for semilla in range(80):
+        hoja = effi(semilla, 1 + semilla % 3, letra=letra)
+        lados = [min(c.x0 for c in cajas(hoja) if c.texto.startswith(comienzo[cual])) for cual in pegadas]
+        juntas = _pegar(hoja, [lados])
+        assert len(juntas) < len(hoja.cajas)
+        lectura = leer_listado(vista(hoja, juntas))
+        leidas = [{c: getattr(o.orden, c) for c in CAMPOS} for o in lectura.ordenes]
+        assert leidas == [{c: v[c] for c in CAMPOS} for v in hoja.ordenes], semilla
+        assert {o.orden.moneda for o in lectura.ordenes} == {"COP"}, semilla
+
+
+def prueba_un_nombre_normal_no_se_parte():
+    """Lo que no está pegado a nada sale igual que entró."""
+    for semilla in range(60):
+        originales = cajas(effi(semilla, 1 + semilla % 4))
+        assert _separar_pegadas(originales) == originales, semilla
+
+
+def prueba_un_trozo_del_nombre_que_queda_suelto_avisa():
+    """Si algo del nombre cae entre el número y el cliente, se dice: un nombre incompleto se ve igual a uno bueno."""
+    for semilla in range(20):
+        hoja = effi(semilla, 2)
+        numero = next(c for c in cajas(hoja) if c.texto == hoja.ordenes[0]["numero"])
+        suelto = Caja("María", numero.x1 - 34, numero.y0, numero.x1 + 1, numero.y1)
+        una, otra = leer_listado(vista(hoja, [*cajas(hoja), suelto])).ordenes
+        assert "cliente_partido" in {d.codigo for d in una.dudas} and not otra.dudas, semilla
+
+
+def prueba_solo_se_parte_dentro_de_la_tabla_y_por_una_columna_de_verdad():
+    """El texto de encima de la tabla no se toca, y un texto aislado no es una columna."""
+    tabla = [Caja("ORA-275405", 420, 100, 520, 115), Caja("CC 84372478", 530, 120, 620, 135), Caja("Tel: 3029451115", 530, 140, 640, 155)]
+    arriba = Caja("Filtrar las órdenes por Cliente", 350, 20, 590, 35)
+    pegada = replace(arriba, y0=160, y1=175)
+    assert _separar_pegadas([arriba, *tabla]) == [arriba, *tabla]
+    assert [c.texto for c in _separar_pegadas([*tabla, pegada])][-2:] == ["Filtrar las órdenes por", "Cliente"]
+    assert _separar_pegadas([*tabla[:2], pegada]) == [*tabla[:2], pegada]

@@ -21,6 +21,7 @@ DUDAS: dict[str, str] = {
     "cliente_solo": "{campo}: no se ve el documento debajo del nombre",
     "cliente_largo": "{campo}: ocupa varios renglones; revisa que no traiga otro dato",
     "cliente_mezclado": "{campo}: trae números; revisa que no sean de otra columna",
+    "cliente_partido": "{campo}: hay un texto suelto al lado; revisa que el nombre esté completo",
     "cliente_raro": "{campo}: trae una letra o un signo que no es usual",
     "cliente_letras": "{campo}: trae una I y una l seguidas, que se dibujan igual; compara cómo se escribe",
     "numero_lejano": "{campo}: muy lejos de las demás de la captura",
