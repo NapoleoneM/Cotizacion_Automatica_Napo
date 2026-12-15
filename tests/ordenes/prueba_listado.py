@@ -540,3 +540,23 @@ def prueba_la_fecha_se_encuentra_aunque_su_titulo_sea_otro():
         otras = [Caja("Registro", c.x0, c.y0, c.x1, c.y1) if c.texto == "Fechas" else c for c in cajas(hoja)]
         ordenes = leer_listado(vista(hoja, otras)).ordenes
         assert [(o.orden.fecha, o.orden.hora) for o in ordenes] == [(v["fecha"], v["hora"]) for v in hoja.ordenes], semilla
+
+
+def prueba_un_nombre_sin_nada_debajo_avisa():
+    """Si no se ve el documento no se sabe si el nombre está completo: podría seguir en otro renglón."""
+    hoja = effi(4, 2)
+    debajo = ("CC ", "Tel: ", "Medellín")
+    una, otra = leer_listado(vista(hoja, [c for c in cajas(hoja) if not (c.texto.startswith(debajo) and c.y0 < hoja.lineas[1])])).ordenes
+    assert una.orden.cliente == hoja.ordenes[0]["cliente"]
+    assert ["cliente_solo" in {d.codigo for d in o.dudas} for o in (una, otra)] == [True, False]
+
+
+def prueba_sin_linea_de_cierre_y_sin_el_neto_la_ultima_fila_esta_cortada():
+    """El recorte cae justo debajo de un renglón: nada toca el borde, y solo la falta del neto dice que la fila sigue."""
+    for semilla in range(20):
+        hoja = effi(semilla, 2)
+        neto = max((c for c in cajas(hoja) if c.texto.startswith("Total neto")), key=lambda c: c.y0)
+        quedan = [c for c in cajas(hoja) if c.y1 < neto.y0 + 2]
+        cortada = Vista(tuple(quedan), hoja.imagen.size[0], round(neto.y0 + 8), tuple(y for y in hoja.lineas if y < neto.y0), ())
+        una, otra = leer_listado(cortada).ordenes
+        assert ["fila_cortada" in {d.codigo for d in o.dudas} for o in (una, otra)] == [False, True], semilla

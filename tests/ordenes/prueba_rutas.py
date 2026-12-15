@@ -495,3 +495,14 @@ def prueba_el_mismo_envio_de_dos_personas_no_se_cruza(ana, jefa):
     assert jefa.registrar(leida("ORA-279202"), envio=envio).json()["resultado"][0]["que"] == "nueva"
     assert ana.registrar(leida("ORA-279201"), envio=envio).json()["resultado"][0]["que"] == "nueva"  # repetir devuelve lo mismo
     assert len(jefa.hoja()) == 2
+
+
+def prueba_los_dias_del_mes_incluyen_el_primero_y_el_ultimo(ana):
+    for dia in ("2026-10-31", "2026-11-01", "2026-11-30", "2026-12-01"):
+        ana.registrar(leida("ORA-2790" + dia[-5:].replace("-", "")[1:][-2:]), dia=dia)
+    assert [d["dia"] for d in ana.get("/hoja/2026-11-15").json()["dias"]] == ["2026-11-01", "2026-11-30"]
+
+
+def prueba_desactivar_dice_que_quedo_sin_activar(ana):
+    assert ana.post("/desactivar", {}).json() == {"activo": False}
+    assert ana.get("/hoja/2026-12-15").status_code == 401
