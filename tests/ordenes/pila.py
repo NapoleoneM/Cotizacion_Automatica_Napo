@@ -6,6 +6,7 @@ El lector se levanta solo si se cae, como hace Docker con `restart: unless-stopp
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import socket
@@ -95,7 +96,7 @@ class Pila:
             text=True,
             check=True,
         )
-        return next(p.strip() for p in hecho.stdout.splitlines() if len(p.strip()) == 43)
+        return re.search(r"^  ([\w-]{43})$", hecho.stdout, re.M)[1]
 
     def cliente(self, nombre: str = "Elena") -> Cliente:
         return Cliente(self.url, self.llave(nombre))

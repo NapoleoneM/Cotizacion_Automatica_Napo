@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 import time
@@ -120,6 +121,25 @@ def prueba_cambiar_de_rol_por_consola_corta_los_equipos_de_antes(llaves):
     _, equipo = llaves.activar(llave)
     llaves.crear_llave("Elena", "asesor", "consola", desde_consola=True)
     assert llaves.quien(equipo) is None
+
+
+def prueba_la_orden_de_consola_da_la_llave_y_con_anular_corta_lo_anterior(tmp_path, monkeypatch, capsys):
+    from core.ordenes import llave_jefa
+
+    monkeypatch.setenv("ESTADO_DIR", str(tmp_path))
+    acceso = Acceso(Base(tmp_path / "ordenes.sqlite3"))
+
+    def pedir(*argumentos: str) -> str:
+        monkeypatch.setattr("sys.argv", ["llave_jefa", *argumentos])
+        llave_jefa.main()
+        return re.search(r"^  ([\w-]{43})$", capsys.readouterr().out, re.M)[1]
+
+    persona, primero = acceso.activar(pedir("Elena"))
+    assert persona.es_jefa
+    _, segundo = acceso.activar(pedir("Elena"))  # sin --anular, el equipo de antes sigue
+    assert acceso.quien(primero) and acceso.quien(segundo)
+    _, tercero = acceso.activar(pedir("Elena", "--anular"))
+    assert not acceso.quien(primero) and not acceso.quien(segundo) and acceso.quien(tercero).es_jefa
 
 
 @pytest.mark.parametrize("malo", ["", "   ", "123", "a" * 41, "\x00\x01"])
