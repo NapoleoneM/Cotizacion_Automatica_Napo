@@ -870,23 +870,22 @@ def api_reloj(t: str = "dark"):
              f"{ahora.year} · {ahora.strftime('%I:%M %p').lower()}")
 
     oscuro = t != "light"
-    fondo = (35, 35, 35) if oscuro else (255, 255, 255)
-    tinta = (230, 230, 230) if oscuro else (26, 26, 26)
-    borde = (201, 162, 39)          # dorado de la marca
+    # Los mismos tonos que --card-int y --texto en static/styles.css
+    fondo = (42, 41, 38) if oscuro else (239, 236, 228)
+    tinta = (255, 250, 240) if oscuro else (11, 11, 10)
 
     try:
-        fuente = ImageFont.load_default(size=15)
+        fuente = ImageFont.load_default(size=30)      # al doble: se ve nítido en pantallas densas
     except TypeError:               # Pillow antiguo: sin tamaño ajustable
         fuente = ImageFont.load_default()
 
     tmp = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     caja = tmp.textbbox((0, 0), texto, font=fuente)
-    ancho, alto = caja[2] - caja[0] + 20, caja[3] - caja[1] + 14
+    ancho, alto = caja[2] - caja[0] + 40, caja[3] - caja[1] + 28
 
     img = Image.new("RGB", (ancho, alto), fondo)
     d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, ancho - 1, alto - 1], outline=borde)
-    d.text((10 - caja[0], 7 - caja[1]), texto, font=fuente, fill=tinta)
+    d.text((20 - caja[0], 14 - caja[1]), texto, font=fuente, fill=tinta)
 
     buf = BytesIO()
     img.save(buf, format="PNG")

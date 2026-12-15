@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Calculadora Napo</title>
   <link rel="icon" href="/img/favicon.ico">
+  <link rel="preload" href="/fuentes/figtree-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -35,8 +36,8 @@
       <p class="subtitulo">Napoleone Joyas · Cotizaciones Retail y Mayorista</p>
     </div>
     <div class="toggle-tema" id="toggle-tema">
-      <button data-tema="light" title="Tema claro">☀</button>
-      <button data-tema="dark" title="Tema oscuro">🌙</button>
+      <button data-tema="light" title="Tema claro" data-i="sol"></button>
+      <button data-tema="dark" title="Tema oscuro" data-i="luna"></button>
     </div>
   </header>
 
@@ -49,7 +50,7 @@
        apila debajo, para no taparle nunca el protagonismo a la calculadora. -->
   <div class="app-principal bloqueado" id="app-principal">
     <div class="app-bloqueo" id="app-bloqueo">
-      <p>🔒 Identifícate en el panel de Turnos (Soy: / Estoy:) para usar la calculadora.</p>
+      <p data-i="candado">Identifícate en el panel de Turnos (Soy: / Estoy:) para usar la calculadora.</p>
     </div>
 
   <nav class="tabs" id="tabs">
@@ -62,14 +63,14 @@
   <!-- ================= RETAIL ================= -->
   <section class="vista activa" id="vista-retail">
     <div class="tarjeta">
-      <div class="tarjeta-titulo">🗒️ Joyas a cotizar</div>
+      <div class="tarjeta-titulo" data-i="ordenes">Joyas a cotizar</div>
       <div id="filas-retail" class="filas"></div>
-      <button class="btn-oro" id="add-retail">+ Agregar joya</button>
+      <button class="btn-oro" id="add-retail" data-i="mas">Agregar joya</button>
     </div>
 
     <div class="tarjeta opciones">
       <div class="fila-opcion">
-        <label class="etq">🚚 Envío:</label>
+        <label class="etq" data-i="camion">Envío:</label>
         <label class="chk"><input type="checkbox" id="ret-envio-chk"> Agregar envío</label>
         <select id="ret-envio-tipo" disabled>
           <option>Local (Medellín)</option>
@@ -85,7 +86,7 @@
           <input type="checkbox" id="ret-obsequio-chk" disabled> Obsequiar envío</label>
       </div>
       <div class="fila-opcion">
-        <label class="etq">💳 Pago:</label>
+        <label class="etq" data-i="tarjeta">Pago:</label>
         <select id="ret-pago">
           <option>Transferencia</option><option>Addi</option><option>Sistecredito</option>
           <option>Contra Entrega</option><option>T. Crédito/Débito</option>
@@ -93,9 +94,9 @@
       </div>
     </div>
 
-    <button class="btn-accion" id="calc-retail">CALCULAR COTIZACIÓN</button>
+    <button class="btn-accion" id="calc-retail">Calcular cotización</button>
     <pre class="resultado editable" id="res-retail" contenteditable="true" spellcheck="false"></pre>
-    <button class="btn-copiar" data-target="res-retail">📄 Copiar mensaje para WhatsApp</button>
+    <button class="btn-copiar" data-target="res-retail" data-i="copiar">Copiar mensaje para WhatsApp</button>
   </section>
 
   <!-- ================= MAYORISTA ================= -->
@@ -107,19 +108,19 @@
     <div id="aviso-tarifas" class="aviso" style="display:none"></div>
 
     <div class="tarjeta">
-      <div class="tarjeta-titulo">🗒️ Artículos a cotizar</div>
+      <div class="tarjeta-titulo" data-i="ordenes">Artículos a cotizar</div>
       <div id="filas-mayorista" class="filas"></div>
       <div id="filas-otros" class="filas"></div>
       <div class="barra-add">
-        <button class="btn-oro" id="add-mayorista">+ Agregar joya</button>
-        <button class="btn-naranja" id="add-otro">+ Agregar otro artículo</button>
+        <button class="btn-oro" id="add-mayorista" data-i="mas">Agregar joya</button>
+        <button class="btn-naranja" id="add-otro" data-i="mas">Agregar otro artículo</button>
         <span id="aviso-incompletas" class="aviso-inline"></span>
       </div>
     </div>
 
     <div class="tarjeta opciones">
       <div class="fila-opcion">
-        <label class="etq">🚚 Envío:</label>
+        <label class="etq" data-i="camion">Envío:</label>
         <label class="chk"><input type="checkbox" id="may-envio-chk"> Agregar envío</label>
         <select id="may-envio-tipo" disabled>
           <option>Nacional</option><option>Internacional</option>
@@ -128,9 +129,9 @@
       </div>
     </div>
 
-    <button class="btn-accion" id="calc-mayorista">CALCULAR COTIZACIÓN MAYORISTA</button>
+    <button class="btn-accion" id="calc-mayorista">Calcular cotización mayorista</button>
     <pre class="resultado" id="res-mayorista"></pre>
-    <button class="btn-copiar" data-target="res-mayorista">📄 Copiar mensaje para WhatsApp</button>
+    <button class="btn-copiar" data-target="res-mayorista" data-i="copiar">Copiar mensaje para WhatsApp</button>
   </section>
 
   <!-- ================= VALOR TIENDA ================= -->
@@ -154,7 +155,7 @@
     <!-- Se oculta cuando aparecen los datos de bodega: ahí el mismo número va
          rotulado como "Tarifa 3 (Valor CO.)" y verlo dos veces estorba. -->
     <div class="tarjeta" id="tarjeta-precio-tienda">
-      <div class="tarjeta-titulo">💲 Precio sugerido para tienda</div>
+      <div class="tarjeta-titulo" data-i="pesos">Precio sugerido para tienda</div>
       <pre class="resultado" id="res-tienda">Ingrese peso y tipo de material.</pre>
       <div id="criterio-tienda" class="aviso" style="display:none"></div>
     </div>
@@ -165,7 +166,7 @@
          confunde con el precio de venta). No es un control de acceso: "Soy:"
          es una lista, no un login. -->
     <div class="tarjeta" id="tarjeta-bodega" hidden>
-      <div class="tarjeta-titulo">📦 Datos de bodega (carga a EFFI)</div>
+      <div class="tarjeta-titulo" data-i="caja">Datos de bodega (carga a EFFI)</div>
       <div class="bodega-grid" id="bodega-grid"></div>
       <div id="criterio-bodega" class="aviso"></div>
     </div>
@@ -192,7 +193,7 @@
       <div class="panel-cab">
         <strong>Turnos del chat center</strong>
         <span class="panel-cab-btns">
-          <button class="panel-mini" id="btn-mudo" title="Silenciar el aviso sonoro">🔔</button>
+          <button class="panel-mini" id="btn-mudo" title="Silenciar el aviso sonoro" data-i="campana"></button>
           <button class="panel-mini" id="btn-salir" title="Salir / cambiar de PIN">salir</button>
         </span>
       </div>

@@ -471,6 +471,8 @@ new ResizeObserver(entradas => {
   anchoMarcoTabla = w;
   if (tablaCargada) requestAnimationFrame(() => dibujarTabla(tablaCargada));
 }).observe($(".marco-tabla"));
+// El lienzo no se repinta solo cuando termina de cargar la letra.
+document.fonts.ready.then(() => { if (tablaCargada) dibujarTabla(tablaCargada); });
 
 async function cargarTabla() {
   $("#estado-tabla").textContent = "⏳ Descargando tabla…";
@@ -482,11 +484,11 @@ async function cargarTabla() {
 }
 
 function adaptarColor(bg, fg, oscuro) {
-  if (!oscuro) return [bg, fg, bg === "#000000" ? "#000000" : "#D9D9D9"];
+  if (!oscuro) return [bg, fg, bg === "#000000" ? "#000000" : "#d9d4c8"];
   const r = parseInt(bg.slice(1, 3), 16), g = parseInt(bg.slice(3, 5), 16), b = parseInt(bg.slice(5, 7), 16);
-  if (r >= 235 && g >= 235 && b >= 235) return ["#232323", "#E6E6E6", "#3A3A3A"];
+  if (r >= 235 && g >= 235 && b >= 235) return ["#1b1a18", "#fffaf0", "#3d3b36"];
   if (r <= 20 && g <= 20 && b <= 20) return ["#000000", fg, "#000000"];
-  return [bg, fg, "#3A3A3A"];
+  return [bg, fg, "#3d3b36"];
 }
 
 // Parte el texto de una celda en líneas que caben a lo ancho y, si aun así no
@@ -561,7 +563,7 @@ function dibujarTabla(bloques) {
   // Todo se dibuja en "px de la tabla" y el escalado lo hace el lienzo: la
   // letra y las líneas salen nítidas a cualquier tamaño.
   ctx.setTransform(dpr * escala, 0, 0, dpr * escala, 0, 0);
-  ctx.fillStyle = oscuro ? "#232323" : "#FFFFFF";
+  ctx.fillStyle = oscuro ? "#1b1a18" : "#ffffff";
   ctx.fillRect(0, 0, ancho, alto);
   ctx.textBaseline = "middle";
 
@@ -1206,7 +1208,7 @@ function iniciarPanelTurnos() {
   // Silenciar / reactivar el aviso sonoro (queda guardado en el navegador)
   const pintarMudo = () => {
     const b = $("#btn-mudo");
-    b.textContent = estaMudo() ? "🔕" : "🔔";
+    b.dataset.i = estaMudo() ? "campana-no" : "campana";
     b.title = estaMudo() ? "Aviso sonoro silenciado" : "Silenciar el aviso sonoro";
   };
   $("#btn-mudo").onclick = () => {
