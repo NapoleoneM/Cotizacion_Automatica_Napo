@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import subprocess
+import sys
 
 import pytest
 from conftest import HOY, Navegador, leida
@@ -41,6 +43,30 @@ def prueba_la_espera_del_pin_no_se_esquiva_inventando_la_ip(calculadora, servici
     assert estados == [401, 401, 401, 429, 429]
     otra = web.post("/api/acceso", json={"pin": "0"}, headers={"X-Forwarded-For": "203.0.113.8"})  # otra persona no paga por esa
     assert otra.status_code == 401
+
+
+def prueba_la_cookie_del_pin_en_el_servidor(tmp_path):
+    """Como corre allá (`PIN_COOKIE_SECURE=1`), en un proceso aparte porque se decide al arrancar."""
+    codigo = (
+        "import sys; sys.path[:0] = ['tests', '.']\n"
+        "from servidor_prueba import PIN, crear\n"
+        "from starlette.testclient import TestClient\n"
+        "app = crear(sys.argv[1], PIN_COOKIE_SECURE='1').app\n"
+        "web = TestClient(app, base_url='https://calculadora.test')\n"
+        "print(web.post('/api/acceso', json={'pin': PIN}).headers['set-cookie'])\n"
+        "print(web.get('/api/equipo').status_code, web.get('/').headers['strict-transport-security'])\n"
+        "print(web.post('/api/salir').headers['set-cookie'])\n"
+        "print(web.get('/api/equipo').status_code)\n"
+    )
+    hecho = subprocess.run(
+        [sys.executable, "-W", "ignore", "-c", codigo, str(tmp_path)], cwd=RAIZ, capture_output=True, text=True, check=True
+    )
+    pone, dentro, quita, fuera = hecho.stdout.strip().splitlines()[-4:]
+    for galleta in (pone, quita):  # sin Secure, el navegador ni siquiera la borraría
+        partes = [x.strip().lower() for x in galleta.split(";")]
+        assert partes[0].startswith("__host-sesion=") and {"secure", "httponly", "path=/", "samesite=lax"} <= set(partes)
+        assert not any(x.startswith("domain") for x in partes)
+    assert dentro == "200 max-age=31536000; includeSubDomains" and fuera == "401"
 
 
 def prueba_volver_a_entrar_corta_la_sesion_anterior(web):
