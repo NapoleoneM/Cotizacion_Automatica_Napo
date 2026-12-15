@@ -2,12 +2,12 @@ import random
 from datetime import date
 
 import pytest
-from capturas_sinteticas import VARIANTES_EFFI, Estilo, dibujar, dibujar_effi, inventar, variantes
+from capturas_sinteticas import VARIANTES_EFFI, Estilo, dibujar, dibujar_effi, en_dolares, inventar, variantes
 
 from core.ordenes.dominio.modelos import CAMPOS
 from core.ordenes.dominio.validacion import Contexto, validar
 from core.ordenes.lectura.cajas import Caja, Vista
-from core.ordenes.lectura.listado import _ortografia, leer_listado, lugares_por_leer
+from core.ordenes.lectura.listado import _moneda_de_la_tienda, _ortografia, leer_listado, lugares_por_leer
 
 PLATA = ("Total bruto", "Descuento", "Subtotal", "Impuestos", "Total neto")
 DIA = date(2026, 12, 15)
@@ -383,7 +383,7 @@ def prueba_no_se_leen_las_columnas_que_sobran():
     while siguientes := lugares_por_leer(lugares, leidas):
         leidas += siguientes
     textos = {c.texto for c in leidas}
-    assert not textos & {"PRINCIPAL", "Mostrador 424", "Vigente"}
+    assert not textos & {"Vigente"} and "PRINCIPAL" in textos  # la de ubicaciones trae la tienda, que dice la moneda
     assert {v["numero"] for v in hoja.ordenes} | {v["cliente"] for v in hoja.ordenes} <= textos
     sin_titulos = list(cajas(effi(2, 2)))
     leidas = []
@@ -398,3 +398,52 @@ def prueba_la_casilla_de_la_izquierda_no_es_un_dato_perdido():
     en_medio = Caja("", 900, 12, 960, 28, 0.0)
     assert "sin_leer" not in {d.codigo for d in leer_listado(vista(hoja, sin_leer=[casilla])).ordenes[0].dudas}
     assert "sin_leer" in {d.codigo for d in leer_listado(vista(hoja, sin_leer=[en_medio])).ordenes[0].dudas}
+
+
+def prueba_la_tienda_dice_la_moneda_de_cada_orden():
+    """«Joyas USA» vende en dólares y «Joyas Colombia» en pesos (visto en las capturas reales). Va por orden, no por captura."""
+    for semilla in range(20):
+        azar = random.Random(semilla)
+        filas = en_dolares(inventar(3, azar, DIA), {1})
+        filas = en_dolares(filas, {2}, None)
+        hoja = dibujar_effi(filas, azar, lineas=semilla % 2 == 0)
+        ordenes = leer_listado(vista(hoja, lineas=semilla % 2 == 0)).ordenes
+        assert [o.orden.moneda for o in ordenes] == ["COP", "USD", None], semilla
+        assert [o.orden.neto for o in ordenes] == [f["neto"] for f in filas]
+
+
+@pytest.mark.parametrize(
+    ("renglones", "moneda"),
+    [
+        (["Joyas USA"], "USD"), (["Joyas Colombia"], "COP"), (["Joyas US"], "USD"), (["JOYAS EEUU"], "USD"),
+        (["Shopify US", "Joyas Colombia"], "COP"), (["Bogotá Colombia", "Joyas USA"], "USD"),  # manda la que dice «Joyas»
+        (["Bogotá Colombia"], "COP"), (["Miami USA", "Bogotá Colombia"], None), (["Mostrador"], None), ([], None),
+        (["USA Principal"], None), (["Causa"], None), (["Colombiana"], None),
+    ],
+)  # fmt: skip
+def prueba_que_renglon_dice_la_tienda(renglones, moneda):
+    cajas_ = [Caja(t, 220, 20 * i, 300, 20 * i + 15) for i, t in enumerate(["Principal 424", *renglones])]
+    assert _moneda_de_la_tienda(cajas_) == moneda
+
+
+def prueba_un_usa_en_otra_columna_no_dice_la_moneda():
+    """La ciudad de entrega, la del cliente o su nombre no dicen en qué moneda está la orden. Aquí la tienda no se ve."""
+    hoja = effi(4, 1)
+    otras = {"Cartagena de": "Miami USA", "Medellín": "Joyas USA", "Joyas Colombia": "Sin facturar"}
+    cambiadas = [Caja(otras.get(c.texto, c.texto), c.x0, c.y0, c.x1, c.y1) for c in cajas(hoja)]
+    assert leer_listado(vista(hoja, cambiadas)).ordenes[0].orden.moneda is None
+
+
+def prueba_numeros_en_el_nombre_avisan():
+    """Visto con el motor real: la caja del nombre se monta sobre la del número y trae su último dígito."""
+    hoja = effi(4, 1)
+    ancla = next(c for c in cajas(hoja) if c.texto.startswith("ORA-"))
+    primero = next(c for c in cajas(hoja) if c.texto in hoja.ordenes[0]["cliente"] and len(c.texto) > 4)
+
+    def con(texto, x0):
+        quedan = [Caja(texto, x0, c.y0, c.x1, c.y1) if c == primero else c for c in cajas(hoja)]
+        return {d.codigo for d in leer_listado(vista(hoja, quedan)).ordenes[0].dudas}
+
+    assert "cliente_mezclado" in con("4 Lucía Ocampo", primero.x0)
+    assert "cliente_mezclado" in con("Lucía Ocampo", ancla.x1 - 10)  # encima del número, aunque el dígito se lea como letra
+    assert not con("Lucía Ocampo", primero.x0)

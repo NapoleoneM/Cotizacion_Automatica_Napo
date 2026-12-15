@@ -18,6 +18,7 @@ from .almacen import Guardada
 from .dominio.dinero import escribir_dinero
 from .dominio.fechas import nombre_pestana
 from .dominio.modelos import CAMPOS, CAMPOS_DINERO, ROTULOS
+from .dominio.moneda import moneda_de
 from .dominio.totales import Totales, sumar_por_moneda
 
 TIPO = "application/vnd.oasis.opendocument.spreadsheet"
@@ -28,7 +29,17 @@ _MANIFIESTO = f"""<?xml version="1.0" encoding="UTF-8"?>
 <manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="{TIPO}"/>
 <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
 </manifest:manifest>"""
-_ANCHOS = {"fecha": 2.4, "hora": 2.2, "numero": 2.8, "cliente": 7.5, "estado": 4.6, "revisado_por": 3.6, "revisado_el": 3.8, "asesor": 3.6}
+_ANCHOS = {
+    "fecha": 2.4,
+    "hora": 2.2,
+    "numero": 2.8,
+    "cliente": 7.5,
+    "moneda": 2.2,
+    "estado": 4.6,
+    "revisado_por": 3.6,
+    "revisado_el": 3.8,
+    "asesor": 3.6,
+}
 _ESTILOS = (
     '<number:date-style style:name="nF"><number:day number:style="long"/><number:text>/</number:text><number:month number:style="long"/>'
     '<number:text>/</number:text><number:year number:style="long"/></number:date-style>'
@@ -47,7 +58,7 @@ _ESTILOS = (
 
 def hacer_libro(ordenes: Sequence[Guardada], *, con_asesor: bool) -> bytes:
     """`ordenes` llega ordenada por día. Sin órdenes, el libro trae una pestaña vacía: un .ods sin hojas no abre."""
-    columnas = [*CAMPOS, "estado", "revisado_por", "revisado_el", *(["asesor"] if con_asesor else [])]
+    columnas = [*CAMPOS, "moneda", "estado", "revisado_por", "revisado_el", *(["asesor"] if con_asesor else [])]
     hojas = [_hoja(nombre_pestana(dia), columnas, suyas) for dia, suyas in groupby(ordenes, key=lambda g: g.dia)]
     anchos = "".join(
         f'<style:style style:name="a{i}" style:family="table-column"><style:table-column-properties'
@@ -69,7 +80,14 @@ def hacer_libro(ordenes: Sequence[Guardada], *, con_asesor: bool) -> bytes:
 
 def _hoja(nombre: str, columnas: Sequence[str], ordenes: Iterable[Guardada]) -> str:
     ordenes = list(ordenes)
-    rotulos = {**ROTULOS, "estado": "Estado", "revisado_por": "Revisado por", "revisado_el": "Revisado el", "asesor": "Asesor"}
+    rotulos = {
+        **ROTULOS,
+        "moneda": "Moneda",
+        "estado": "Estado",
+        "revisado_por": "Revisado por",
+        "revisado_el": "Revisado el",
+        "asesor": "Asesor",
+    }
     titulo = "".join(_celda(rotulos[c], estilo="cT") for c in columnas)
     filas = "".join(f"<table:table-row>{''.join(_celda(_valor(g, c)) for c in columnas)}</table:table-row>" for g in ordenes)
     filas += _totales(columnas, ordenes) if ordenes else ""
@@ -96,6 +114,8 @@ def _total(columnas: Sequence[str], titulo: str, t: Totales) -> str:
 def _valor(g: Guardada, columna: str) -> object:
     if columna in CAMPOS or columna in CAMPOS_DINERO:
         return getattr(g.fila.orden, columna)
+    if columna == "moneda":
+        return str(moneda_de(g.fila.orden))
     if columna == "asesor":
         return g.fila.operador
     if columna == "revisado_el":

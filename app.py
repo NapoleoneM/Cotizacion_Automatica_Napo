@@ -173,6 +173,9 @@ async def _gate_pin(request: Request, call_next):
     if path.startswith("/api/") and path not in _API_PUBLICA:
         if not _sesion_valida(request):
             return JSONResponse({"error": "No autorizado.", "requiere_pin": True}, status_code=401)
+    # Un POST que nace en otra página (incluido otro subdominio) no hace nada.
+    if request.method == "POST" and request.headers.get("sec-fetch-site", "") in ("cross-site", "same-site"):
+        return JSONResponse({"error": "La petición viene de otra página."}, status_code=403)
     return await call_next(request)
 
 
@@ -842,6 +845,8 @@ def api_equipo_guardar(req: PersonaReq, request: Request):
     nombre = _limpiar_nombre(req.nombre)
     if not nombre:
         return {"error": "Falta el nombre."}
+    if req.rol not in almacen.ROLES:
+        return {"error": "Ese rol no existe."}
     p = almacen.guardar_persona(nombre, req.rol, req.turno, req.activa)
     _horario_cache.update(datos=None, ts=0.0)      # el horario cambió
     log.info("Equipo: guardado %s (%s, turno %s)", p["nombre"], p["rol"], p["turno"])
@@ -859,7 +864,7 @@ def api_equipo_quitar(req: PersonaReq, request: Request):
     n = almacen.quitar_persona(nombre)
     _horario_cache.update(datos=None, ts=0.0)
     # Quien sale del equipo tampoco entra a Órdenes. Si vuelve, la jefa le da otra llave.
-    return {"ok": True, "quitadas": n, "llave_anulada": ordenes.salio_del_equipo(app, nombre)}
+    return {"ok": True, "quitadas": n, "llave_anulada": bool(n) and ordenes.salio_del_equipo(app, nombre)}
 
 
 @app.get("/api/gestion/resumen")

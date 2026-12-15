@@ -138,6 +138,22 @@ def dibujar(filas: list[dict], azar: random.Random, estilo: Estilo | None = None
     return Sintetica(imagen.crop(marco), filas, visibles, [y - arr for y in lineas if marco[1] < y < marco[3]])
 
 
+# El último renglón de la columna de ubicaciones es la tienda. None: una venta de mostrador, sin tienda.
+TIENDAS = {"COP": "Joyas Colombia", "USD": "Joyas USA", None: "Sin facturar"}
+
+
+def en_dolares(filas: list[dict], cuales: set[int], moneda: str | None = "USD") -> list[dict]:
+    """Las órdenes `cuales` pasan a valores de una tienda de Estados Unidos: cientos, con centavos."""
+    for i in cuales:
+        f = filas[i]
+        for campo in ("bruto", "descuento", "subtotal", "impuestos", "neto"):
+            f[campo] = (f[campo] / 4000).quantize(Decimal("0.01"))
+        f["subtotal"] = f["bruto"] - f["descuento"]
+        f["neto"] = f["subtotal"] + f["impuestos"]
+        f["moneda"] = moneda
+    return filas
+
+
 def dibujar_effi(
     filas: list[dict], azar: random.Random, *, letra: int = 15, encabezado: bool = False, partida: bool = True,
     lineas: bool = True, oscuro: bool = False, margen: int = 8,
@@ -171,7 +187,7 @@ def dibujar_effi(
         ancho_nombre = xs[4] - xs[3] - 60
         celdas_por_fila.append([
             fechas,
-            ["Principal 424", "Centro 12 ventas", "Mostrador", "Bodega 3 joyas", "Local 18 sur", "Pendiente", "Lista 2 precios", "Sin facturar"],  # noqa: E501
+            ["Principal 424", "Centro 12 ventas", "Mostrador", "Bodega 3 sur", "Local 18 sur", "Pendiente", "Tienda Napoleone", TIENDAS[f.get("moneda", "COP")]],  # noqa: E501
             [f["numero"]],
             [*_partir(f["cliente"], negrilla, ancho_nombre), f"CC {azar.randint(10**7, 10**9)}", f"Tel: 30{azar.randint(10**7, 10**8 - 1)}", "Medellín"],  # noqa: E501
             ["Cartagena de", "Indias"],

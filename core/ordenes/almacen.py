@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from .acceso import Persona, anotar
 from .base import Base
-from .dominio.modelos import CAMPOS_DINERO, Alerta, Estado, Fila, Orden
+from .dominio.modelos import CAMPOS_DINERO, Alerta, Estado, Fila, Moneda, Orden
 from .tiempo import ahora, primer_dia_guardado
 
 TOPE_POR_DIA = 1000  # por persona; muy por encima de un día real
@@ -65,20 +65,21 @@ class Almacen:
             (hay,) = cx.execute("SELECT count(*) FROM ordenes WHERE dia = ? AND persona_id = ?", (dia.isoformat(), persona.id)).fetchone()
             if hay + len(filas) > TOPE_POR_DIA:
                 raise DiaLleno
-            resultado = [self._insertar(cx, persona, dia, fila, t) for fila in filas]
+            (ultima,) = cx.execute("SELECT ifnull(max(id), 0) FROM ordenes").fetchone()  # las de este envío van después
+            resultado = [self._insertar(cx, persona, dia, fila, t, ultima) for fila in filas]
             cx.execute("INSERT INTO envios VALUES (?, ?, ?, ?)", (envio, persona.id, t.isoformat(), json.dumps(resultado)))
             anotar(cx, t, persona.nombre, "registradas", f"{sum(r['que'] == 'nueva' for r in resultado)} de {len(resultado)}")
         return resultado
 
-    def _insertar(self, cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila, t: datetime) -> dict:
+    def _insertar(self, cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila, t: datetime, ultima: int) -> dict:
         numero = fila.orden.numero
         if numero:
             otra = cx.execute("SELECT persona_id, dia FROM ordenes WHERE numero = ?", (numero,)).fetchone()
             if otra:
                 mia = persona.es_jefa or otra["persona_id"] == persona.id
                 return {"que": "repetida", "dia": otra["dia"] if mia else None}
-        elif _ya_esta_sin_numero(cx, persona, dia, fila):
-            return {"que": "repetida", "dia": dia.isoformat()}
+        elif _hay_una_parecida(cx, persona, dia, fila, ultima):
+            return {"que": "parecida", "dia": dia.isoformat()}
         columnas = _a_columnas(fila)
         nombres = ("persona_id", "dia", *columnas, "creada_el", "cambiada_el")
         valores = (persona.id, dia.isoformat(), *columnas.values(), t.isoformat(), t.isoformat())
@@ -169,17 +170,18 @@ class Almacen:
 _LEER = "SELECT o.*, p.nombre AS asesor FROM ordenes o JOIN personas p ON p.id = o.persona_id WHERE (? OR o.persona_id = ?)"
 
 
-def _ya_esta_sin_numero(cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila) -> bool:
+def _hay_una_parecida(cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila, ultima: int) -> bool:
     """Una fila cortada llega sin número. Si la misma captura se pasa otra vez, no se suma dos veces.
 
-    Es la misma si coinciden todos estos datos y hay al menos dos: con uno solo no se puede saber."""
+    Es la misma si coinciden todos estos datos y entre ellos está la hora, o la fecha con el cliente: solo con los
+    valores podrían ser dos órdenes distintas. Las del mismo envío no se comparan entre sí: son filas distintas."""
     nuevos = _a_columnas(fila)
     datos = {c: nuevos[c] for c in ("fecha", "hora", "cliente", "subtotal", "neto")}
-    if sum(v is not None for v in datos.values()) < 2:
+    if datos["neto"] is None or not (datos["hora"] or (datos["fecha"] and datos["cliente"])):
         return False
     iguales = " AND ".join(f"{c} IS ?" for c in datos)
-    buscar = f"SELECT 1 FROM ordenes WHERE numero IS NULL AND persona_id = ? AND dia = ? AND {iguales}"
-    return cx.execute(buscar, (persona.id, dia.isoformat(), *datos.values())).fetchone() is not None
+    buscar = f"SELECT 1 FROM ordenes WHERE id <= ? AND numero IS NULL AND persona_id = ? AND dia = ? AND {iguales}"
+    return cx.execute(buscar, (ultima, persona.id, dia.isoformat(), *datos.values())).fetchone() is not None
 
 
 def _visibles(persona: Persona) -> tuple[bool, int]:
@@ -194,6 +196,7 @@ def _a_columnas(fila: Fila) -> dict[str, object]:
         "numero": o.numero,
         "cliente": o.cliente,
         **{c: None if (v := getattr(o, c)) is None else int(v * 100) for c in CAMPOS_DINERO},
+        "moneda": o.moneda,
         "estado": _ESTADO[fila.estado],
         "revisado_por": fila.revisado_por,
         "revisado_el": fila.revisado_el.isoformat() if fila.revisado_el else None,
@@ -208,6 +211,7 @@ def _a_guardada(f: sqlite3.Row) -> Guardada:
         numero=f["numero"],
         cliente=f["cliente"],
         **{c: None if f[c] is None else Decimal(f[c]) / 100 for c in CAMPOS_DINERO},
+        moneda=Moneda(f["moneda"]) if f["moneda"] else None,
     )
     fila = Fila(
         orden=orden,

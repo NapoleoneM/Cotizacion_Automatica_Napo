@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from .dudas import DUDAS
-from .modelos import CAMPOS, Alerta, Estado, Fila, Orden
+from .modelos import EDITABLES, Alerta, Estado, Fila, Orden
 from .validacion import Contexto, validar
 
 
@@ -39,7 +39,7 @@ def devolver(fila: Fila) -> Fila:
 
 def editar(fila: Fila, campo: str, valor: Any, contexto: Contexto) -> Fila:
     """Cambia un dato. Si de verdad cambió, se valida otra vez y la revisión anterior ya no vale."""
-    if campo not in CAMPOS:
+    if campo not in EDITABLES:
         raise ValueError(f"campo desconocido: {campo}")
     if getattr(fila.orden, campo) == valor:
         return fila

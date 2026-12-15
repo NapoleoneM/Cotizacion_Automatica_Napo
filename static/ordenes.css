@@ -78,6 +78,7 @@
 /* La hoja del día */
 .o-hoja { padding: 14px 0 0; margin-top: 10px; overflow: hidden; }
 .o-arriba { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 18px 12px; }
+.o-filtros { display: flex; gap: 14px; }
 .o-grupo { display: flex; gap: 3px; }
 .o-grupo button, .o-dias button { min-height: 36px; padding: 0 14px; background: var(--alto); font-weight: 600; border-radius: var(--r-s); transition: border-radius var(--esp-rapido), background var(--efe); }
 .o-grupo button:first-child { border-top-left-radius: 18px; border-bottom-left-radius: 18px; }
@@ -89,7 +90,12 @@
 .o-hoja th { position: sticky; top: 0; z-index: 2; background: var(--card-int); text-align: left; font-size: 12px; line-height: 16px; color: var(--texto-suave); font-weight: 650; padding: 8px; white-space: nowrap; }
 .o-hoja td { padding: 0 8px; height: 42px; border-bottom: 1px solid var(--filete); white-space: nowrap; }
 /* En el portátil, con Turnos al lado, la hoja de la jefa tiene once columnas en 1.000 px. */
-@media (min-width: 1300px) and (max-width: 1500px) { .o-hoja th, .o-hoja td { padding-left: 6px; padding-right: 6px; } }
+.o-hoja td.moneda { padding: 0 4px; }
+@media (min-width: 1300px) and (max-width: 1500px) {
+  .o-hoja th, .o-hoja td { padding-left: 6px; padding-right: 6px; }
+  .o-hoja td.moneda { padding: 0 1px; } .o-hoja th.moneda { padding: 8px 0; font-size: 0; }   /* el botón ya dice COP o USD */
+  .o-hoja td.moneda .o-moneda { padding: 0 7px; }
+}
 .o-hoja th:first-child, .o-hoja td:first-child { padding-left: 18px; }
 .o-hoja td.cliente { width: 34%; min-width: 132px; white-space: normal; line-height: 18px; padding-top: 4px; padding-bottom: 4px; overflow-wrap: anywhere; font-weight: 650; }
 .o-hoja td.asesor { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
@@ -104,9 +110,18 @@
 .o-estado::before { width: 16px; height: 16px; }
 .o-estado.si { background: var(--exito); color: var(--on-exito); }
 .o-estado:active { border-radius: 10px; }
+.o-moneda { min-height: 28px; padding: 0 10px; border-radius: var(--r-s); font-size: 12px; font-weight: 700; background: var(--alto); color: var(--texto); }
+.o-moneda:hover { background: var(--mas-alto); }
+.o-moneda.usd { background: var(--oro); color: var(--on-oro); }
 .o-quitar { width: 30px; height: 30px; border-radius: 15px; display: grid; place-items: center; color: var(--texto-suave); }
 .o-quitar::before { width: 14px; height: 14px; }
 .o-quitar:hover { background: var(--error); color: var(--on-error); }
+/* En un portátil de 1366 la tabla cabe justa: se le quita un poco a cada cosa antes que obligar a correrla. */
+@media (min-width: 1300px) and (max-width: 1500px) {
+  .o-hoja td.asesor { max-width: 92px; } .o-hoja td.cliente { min-width: 124px; }
+  .o-hoja th:first-child, .o-hoja td:first-child { padding-left: 14px; } .o-hoja td:last-child { padding-left: 2px; padding-right: 8px; }
+  .o-hoja .o-estado { padding: 0 10px 0 7px; gap: 5px; } .o-quitar { width: 26px; }
+}
 .o-dias { display: flex; gap: 3px; padding: 10px 18px 14px; align-items: center; flex-wrap: wrap; }
 .o-dias button { min-width: 42px; padding: 0 10px; background: var(--card-int); }
 .o-dias button.si { background: var(--oro); color: var(--on-oro); border-radius: 18px; }

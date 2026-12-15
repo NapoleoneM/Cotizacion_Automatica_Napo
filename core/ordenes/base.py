@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS ordenes (
     dia TEXT NOT NULL,
     fecha TEXT, hora TEXT, numero TEXT, cliente TEXT,
     bruto INTEGER, descuento INTEGER, subtotal INTEGER, neto INTEGER,
+    moneda TEXT CHECK (moneda IN ('COP', 'USD')),
     estado TEXT NOT NULL CHECK (estado IN ('pendiente', 'revisado')),
     revisado_por TEXT, revisado_el TEXT,
     alertas TEXT NOT NULL DEFAULT '[]',
@@ -49,10 +50,11 @@ CREATE TABLE IF NOT EXISTS ordenes (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_ordenes_numero ON ordenes(numero) WHERE numero IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_ordenes_dia ON ordenes(dia, persona_id);
 CREATE TABLE IF NOT EXISTS envios (
-    id TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
     persona_id INTEGER NOT NULL REFERENCES personas(id),
     creado_el TEXT NOT NULL,
-    resultado TEXT NOT NULL
+    resultado TEXT NOT NULL,
+    PRIMARY KEY (id, persona_id)
 );
 CREATE TABLE IF NOT EXISTS bitacora (
     id INTEGER PRIMARY KEY,

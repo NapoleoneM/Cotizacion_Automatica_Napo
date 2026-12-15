@@ -48,7 +48,7 @@ def prueba_libreoffice_lee_lo_mismo_que_la_hoja(equipo, tmp_path):
     for dia, filas in zip(("2026-12-14", HOY), (hojas[k] for k in sorted(hojas)), strict=True):
         titulo, *datos, total = filas
         assert titulo == ["Fecha", "Hora", "Orden", "Cliente", "Total bruto", "Descuento", "Subtotal", "Total neto",
-                          "Estado", "Revisado por", "Revisado el", "Asesor"]  # fmt: skip
+                          "Moneda", "Estado", "Revisado por", "Revisado el", "Asesor"]  # fmt: skip
         en_la_hoja = jefa.hoja(dia)
         assert len(datos) == len(en_la_hoja)
         for fila, orden in zip(datos, en_la_hoja, strict=True):
@@ -58,7 +58,7 @@ def prueba_libreoffice_lee_lo_mismo_que_la_hoja(equipo, tmp_path):
             plata = [c[k] or "" for k in ("bruto", "descuento", "subtotal", "neto")]
             estado = "Revisado" if orden["revisado"] else "Pendiente por revisar"
             esperado = [fecha, c["hora"] or "", c["numero"], c["cliente"] or "", *plata]
-            esperado += [estado, orden["revisado_por"] or "", cuando, orden["asesor"]]
+            esperado += ["USD" if orden["dolares"] else "COP", estado, orden["revisado_por"] or "", cuando, orden["asesor"]]
             for k, (dice, debe) in enumerate(zip(fila, esperado, strict=True)):
                 assert (numero(dice) == numero(debe)) if 4 <= k <= 7 else dice == debe, (titulo[k], dice, debe)
                 comparadas += 1
@@ -67,7 +67,7 @@ def prueba_libreoffice_lee_lo_mismo_que_la_hoja(equipo, tmp_path):
             debe = sum(Decimal(o["campos"][campo] or 0) for o in en_la_hoja)
             assert Decimal(str(numero(total[k]))) == debe, (campo, total[k], debe)
         assert total[3] == ("Faltan valores en 1" if dia == "2026-12-14" else "")
-    assert comparadas == 12 * 12
+    assert comparadas == 12 * 13
 
 
 def numero(texto: str) -> float | None:

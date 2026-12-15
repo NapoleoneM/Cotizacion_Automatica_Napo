@@ -60,6 +60,7 @@ def _orden(leida) -> dict:
 
     return {
         "campos": {c: None if (v := getattr(leida.orden, c)) is None else str(v) for c in CAMPOS},
+        "moneda": leida.orden.moneda,
         "impuestos": None if leida.impuestos is None else str(leida.impuestos),
         "dudas": [{"codigo": d.codigo, "campos": list(d.campos)} for d in leida.dudas],
         "franja": [round(y) for y in leida.franja],

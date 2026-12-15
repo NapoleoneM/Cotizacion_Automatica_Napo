@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from core.ordenes.dominio.modelos import CAMPOS_DINERO, Estado, Fila, Orden
-from core.ordenes.dominio.moneda import PISO_PESOS, valor_en_dolares
+from core.ordenes.dominio.modelos import CAMPOS_DINERO, Estado, Fila, Moneda, Orden
+from core.ordenes.dominio.moneda import PISO_PESOS, TECHO_DOLARES, duda_de_moneda, moneda_de
 from core.ordenes.dominio.totales import sumar, sumar_por_moneda
 
 VALORES = st.none() | st.decimals(min_value=0, max_value=10**9, places=2)
@@ -50,13 +51,26 @@ def prueba_pesos_y_dolares_se_reparten_sin_perder_ni_repetir(filas):
     assert all(pesos.valores[c] + dolares.valores[c] == sumar(todas).valores[c] for c in CAMPOS_DINERO)
 
 
-def prueba_que_es_una_orden_en_dolares():
-    """El operador confirmó (2026-12-15) que un neto de cientos con «$» es una orden en dólares."""
-    d = Decimal
-    casos = [
-        ({"neto": d("573.45")}, "neto"), ({"neto": PISO_PESOS - d("0.01")}, "neto"), ({"neto": PISO_PESOS}, None),
-        ({"neto": d(0), "subtotal": d(0), "bruto": d("80")}, "bruto"), ({"neto": d(0), "bruto": d("80000")}, None),
-        ({"subtotal": d("90")}, "subtotal"), ({}, None), ({"neto": d("900000"), "descuento": d("10")}, None),
-    ]  # fmt: skip
-    for valores, campo in casos:
-        assert valor_en_dolares(Orden(**valores)) == campo, valores
+D, COP, USD = Decimal, Moneda.COP, Moneda.USD
+
+
+@pytest.mark.parametrize(
+    ("valores", "moneda", "duda"),
+    [
+        # Con la tienda a la vista, manda la tienda; solo avisa si el valor no tiene sentido en esa moneda.
+        ({"moneda": USD, "neto": D("573.45")}, USD, None), ({"moneda": USD, "neto": D(5200)}, USD, None),
+        ({"moneda": USD, "neto": TECHO_DOLARES - D("0.01")}, USD, None), ({"moneda": USD, "neto": TECHO_DOLARES}, USD, "neto"),
+        ({"moneda": COP, "neto": D(576000)}, COP, None), ({"moneda": COP, "neto": PISO_PESOS}, COP, None),
+        ({"moneda": COP, "neto": PISO_PESOS - D("0.01")}, COP, "neto"),
+        # Sin la tienda, decide el valor, y avisa cuando sirve para las dos.
+        ({"neto": D("573.45")}, USD, "neto"), ({"neto": PISO_PESOS - D("0.01")}, USD, "neto"), ({"neto": PISO_PESOS}, COP, "neto"),
+        ({"neto": TECHO_DOLARES - D("0.01")}, COP, "neto"), ({"neto": TECHO_DOLARES}, COP, None),
+        # Un regalo se mira por su bruto; sin ningún valor no hay nada que dudar.
+        ({"neto": D(0), "subtotal": D(0), "bruto": D(80)}, USD, "bruto"), ({"neto": D(0), "bruto": D(80000)}, COP, None),
+        ({"subtotal": D(90)}, USD, "subtotal"), ({}, COP, None),
+        ({"moneda": USD}, USD, None), ({"neto": D(900000), "descuento": D(10)}, COP, None),
+    ],
+)  # fmt: skip
+def prueba_la_tienda_manda_y_si_no_se_ve_decide_el_valor(valores, moneda, duda):
+    orden = Orden(**valores)
+    assert moneda_de(orden) is moneda and (duda_de_moneda(orden) or (None,))[0] == duda

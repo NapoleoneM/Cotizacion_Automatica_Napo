@@ -114,8 +114,10 @@ def prueba_nombre_del_operador():
     assert [nombre_operador(x) for x in ("", "   ", "123", "\x00", "a" * 81)] == [None] * 5
 
 
-@pytest.mark.parametrize(("neto", "avisa"), [(D("0"), False), (D("0.01"), True), (D("1"), True), (D("4999.99"), True), (D("5000"), False)])
-def prueba_el_aviso_de_dolares_va_de_un_centavo_a_cuatro_mil_novecientos_noventa_y_nueve(neto, avisa):
+@pytest.mark.parametrize(
+    ("neto", "avisa"), [(D("0"), False), (D("0.01"), True), (D("1"), True), (D("19999.99"), True), (D("20000"), False)]
+)
+def prueba_sin_tienda_un_valor_bajo_pide_mirar_la_moneda(neto, avisa):
     assert ("moneda" in codigos(replace(BUENA, neto=neto))) is avisa
 
 

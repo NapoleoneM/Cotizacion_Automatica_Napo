@@ -48,3 +48,14 @@ def prueba_un_valor_cortado_por_la_derecha_no_pasa_callado(lector, semilla):
     imagen, ordenes = recorte(semilla)
     abierta = lector.leer(imagen, lugares_por_leer)
     assert callados(leer_listado(abierta.vista, abierta.releer), ordenes) == []
+
+
+@pytest.mark.parametrize("ancho", [1265, 1268, 1289, 1307, 1316, 1358, 1367, 1400])
+def prueba_el_digito_del_numero_no_se_pega_al_nombre_sin_avisar(lector, ancho):
+    """Con estos anchos la caja del nombre se monta sobre la del número y sale «4 Lucía Ocampo» (revisión del 2026-12-15)."""
+    azar = random.Random(4)
+    hoja = dibujar_effi(inventar(3, azar, DIA), azar, encabezado=True)
+    salida = io.BytesIO()
+    hoja.imagen.crop((0, 0, ancho, hoja.imagen.size[1])).save(salida, "PNG")
+    abierta = lector.leer(salida.getvalue(), lugares_por_leer)
+    assert callados(leer_listado(abierta.vista, abierta.releer), hoja.ordenes) == []

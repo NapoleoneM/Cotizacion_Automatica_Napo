@@ -25,7 +25,7 @@ from statistics import median
 from ..dominio.dinero import leer_dinero
 from ..dominio.dudas import duda
 from ..dominio.fechas import leer_fecha, leer_hora
-from ..dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Orden
+from ..dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Moneda, Orden
 from ..dominio.numero import leer_numero, parece_numero
 from .cajas import Caja, Vista, en_orden, unir_intervalos
 
@@ -138,7 +138,8 @@ _TITULOS = {
     "fecha": re.compile(r"^fechas?(?: de creacion| creacion)?$"),
 }
 # Columnas con datos que nadie pidió: no se leen. Es más rápido, y lo que no se lee no se puede filtrar.
-_SOBRAN = re.compile(r"^(?:ubicacion(?:es)?|sucursal(?:es)?|bodegas?|estados?|vendedor(?:es)?|responsables?|acciones)$")
+# La de ubicaciones sí se lee: trae la tienda, y la tienda dice la moneda. De ahí no sale nada más.
+_SOBRAN = re.compile(r"^(?:bodegas?|estados?|vendedor(?:es)?|responsables?|acciones)$")
 
 Releer = Callable[[Sequence[Caja]], Sequence[str]]
 
@@ -346,7 +347,7 @@ def _nombrar_por_contenido(columnas: list[_Columna], cajas: list[Caja], derecha:
     ]
     if len(fechas) == 1:
         fechas[0].titulo = "fecha"
-    siguientes = sorted((k for k in columnas if not k.titulo and k.x0 >= derecha - 1), key=lambda k: k.x0)
+    siguientes = sorted((k for k in columnas if not k.titulo and (k.x0 + k.x1) / 2 > derecha), key=lambda k: k.x0)
     if siguientes:
         siguientes[0].titulo = "cliente"
 
@@ -360,14 +361,17 @@ def _leer_fila(vista: Vista, cajas: list[Caja], banda: _Banda, anclas: list[Caja
         zona = next((k for k in columnas if k.titulo == titulo), None)
         return en_orden(c for c in cajas if zona and zona.x0 <= c.centro_x <= zona.x1)
 
-    _cliente(de("cliente"), hallazgos)
+    _cliente(de("cliente"), hallazgos, anclas)
     _fecha_y_hora(de("fecha") or en_orden(cajas), hallazgos)
     _totales(de("totales"), en_orden(cajas), hallazgos, anclas[0] if len(anclas) == 1 else None, entera=banda.segura and not banda.cortada)
     dudas = [*hallazgos.dudas, *_dudas_de_la_fila(vista, banda, columnas)]
     valores = dict(hallazgos.valores)
     impuestos = valores.pop("impuestos", None)
     franja = (min((c.y0 for c in cajas), default=banda.y0), max((c.y1 for c in cajas), default=banda.y1))
-    return OrdenLeida(Orden(**valores), impuestos, hallazgos.lugares, tuple(dudas), hallazgos.trozos, franja)
+    tienda = [c for c in cajas if anclas and c.centro_x < anclas[0].x0]
+    return OrdenLeida(
+        Orden(**valores, moneda=_moneda_de_la_tienda(tienda)), impuestos, hallazgos.lugares, tuple(dudas), hallazgos.trozos, franja
+    )
 
 
 _CAMPOS_DE_COLUMNA = {"cliente": ("cliente",), "fecha": ("fecha", "hora"), "totales": CAMPOS_DINERO}
@@ -451,7 +455,19 @@ def _letras_raras(nombre: str) -> bool:
     return any(c.isalpha() and not _COMUNES.match(c) for c in nombre) or bool(_RAROS.search(nombre))
 
 
-def _cliente(cajas: list[Caja], hallazgos: _Hallazgos) -> None:
+_TIENDA = re.compile(r"\b(?:(usa|us|eeuu)|colombia)$")
+
+
+def _moneda_de_la_tienda(cajas: list[Caja]) -> Moneda | None:
+    """La columna junto al número termina con la tienda: «Joyas USA» o «Joyas Colombia» (visto en 4 de 5 capturas reales).
+
+    Si sale más de una, manda la que dice «Joyas». Si aun así no es una sola, no se sabe."""
+    vistas = [(("joyas" in texto), bool(m.group(1))) for c in cajas if (m := _TIENDA.search(texto := _plano(c.texto)))]
+    dolares = {usa for joyas, usa in vistas if joyas} or {usa for _, usa in vistas}
+    return (Moneda.USD if dolares.pop() else Moneda.COP) if len(dolares) == 1 else None
+
+
+def _cliente(cajas: list[Caja], hallazgos: _Hallazgos, anclas: list[Caja]) -> None:
     """El nombre son los renglones de la celda que van antes del documento, el teléfono o la dirección."""
     nombre: list[Caja] = []
     termina = False
@@ -476,7 +492,9 @@ def _cliente(cajas: list[Caja], hallazgos: _Hallazgos) -> None:
     )
     limpio = _ortografia(" ".join(junta.texto.split()))
     hallazgos.anotar("cliente", limpio, junta, nombre)
-    if re.search(r"[^\W\d_]\d|\d[^\W\d_]", limpio):
+    # El motor a veces monta la caja del nombre sobre la del número, y el nombre sale con su último dígito delante.
+    encima = any(_mismo_renglon(a, junta if len(nombre) == 1 else nombre[0]) and nombre[0].x0 < a.x1 - 1 for a in anclas)
+    if encima or any(c.isdigit() for c in limpio):
         hallazgos.dudar("cliente_mezclado", "cliente")
     if _letras_raras(limpio):
         hallazgos.dudar("cliente_raro", "cliente")

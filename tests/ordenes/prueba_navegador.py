@@ -148,7 +148,7 @@ def prueba_el_recorrido_completo(abrir, pila, tmp_path):
         for del_libro, de_la_hoja in zip(pestana[1:-1], antes, strict=True):
             assert del_libro[2] == de_la_hoja[2] and del_libro[3] == " ".join(de_la_hoja[3].split())
             assert [numero(x) for x in del_libro[4:8]] == [numero(x) for x in de_la_hoja[4:8]]
-            assert del_libro[1][:5] == de_la_hoja[1] and del_libro[8].startswith(de_la_hoja[9])
+            assert del_libro[1][:5] == de_la_hoja[1] and del_libro[8] == de_la_hoja[8] and del_libro[9].startswith(de_la_hoja[10])
 
 
 def prueba_el_total_del_dia_cambia_al_corregir_y_al_quitar(abrir, tmp_path):
@@ -355,16 +355,31 @@ def prueba_dolares_y_pesos_se_suman_aparte(abrir, tmp_path):
     traer(g, captura(tmp_path, 2, 395)[0])
     pasar(g)
     expect(g.locator(".o-total")).to_have_count(1)
-    neto = g.locator(".o-hoja tbody tr").first.locator("[data-campo=neto]")
-    neto.click()
-    escribir(g, "573,45")
-    g.keyboard.press("Enter")
+    moneda = g.locator(".o-hoja tbody tr").first.locator(".o-moneda")
+    expect(moneda).to_have_text("COP")  # la tienda de la captura es «Joyas Colombia»
+    moneda.click()
+    expect(g.locator(".o-hoja tbody tr").first.locator(".o-moneda")).to_have_text("USD")
     expect(g.locator(".o-total")).to_have_count(2)
     pesos, dolares = g.locator(".o-total").all()
     expect(pesos).to_contain_text("Total en pesos1 orden")
     expect(dolares).to_contain_text("Total en dólares1 orden")
-    assert numero(dolares.locator(".o-num").last.inner_text()) == 573.45
+    assert numero(dolares.locator(".o-num").last.inner_text()) == numero(hoja(g)[0][7])
     assert numero(pesos.locator(".o-num").last.inner_text()) == numero(hoja(g)[1][7])
+    # El filtro deja las órdenes de una moneda, su total y sus cuentas (operador: «para ver USD y COP»).
+    botones = g.locator(".o-grupo button")
+    assert botones.all_inner_texts() == ["Ambas", "COP 1", "USD 1", "Todas 2", "Pendientes 2", "Revisadas 0"]
+    peso, dolar = hoja(g)[1], hoja(g)[0]
+    for boton, queda, titulo in (("USD 1", dolar, "Total en dólares"), ("COP 1", peso, "Total en pesos")):
+        g.get_by_role("button", name=boton).click()
+        assert hoja(g) == [queda] and g.locator(".o-total").count() == 1
+        expect(g.locator(".o-total")).to_contain_text(titulo)
+        assert numero(g.locator(".o-total .o-num").last.inner_text()) == numero(queda[7])
+        assert botones.all_inner_texts()[3:] == ["Todas 1", "Pendientes 1", "Revisadas 0"]
+    g.get_by_role("button", name="Revisadas 0").click()
+    expect(g.locator(".o-hoja td.vacia")).to_have_text("No hay órdenes con ese filtro")
+    traer(g, captura(tmp_path, 1, 398)[0])
+    pasar(g)  # lo recién pasado se ve, aunque hubiera un filtro puesto
+    assert len(hoja(g)) == 3
 
 
 def prueba_las_pestanas_de_los_dias_y_el_marco_sobre_la_captura(abrir, tmp_path):

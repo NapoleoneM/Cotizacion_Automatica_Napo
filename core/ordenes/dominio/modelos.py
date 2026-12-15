@@ -13,6 +13,11 @@ class Estado(StrEnum):
     REVISADO = "Revisado"
 
 
+class Moneda(StrEnum):
+    COP = "COP"
+    USD = "USD"
+
+
 @dataclass(frozen=True, slots=True)
 class Orden:
     """Los ocho datos que se sacan de la captura. None: no se leyó, y no se inventa."""
@@ -25,10 +30,12 @@ class Orden:
     descuento: Decimal | None = None
     subtotal: Decimal | None = None
     neto: Decimal | None = None
+    moneda: Moneda | None = None  # la que dice la tienda o escogió una persona. None: se deduce del valor
 
 
 CAMPOS = ("fecha", "hora", "numero", "cliente", "bruto", "descuento", "subtotal", "neto")
 CAMPOS_DINERO = ("bruto", "descuento", "subtotal", "neto")
+EDITABLES = (*CAMPOS, "moneda")
 ROTULOS = {
     "fecha": "Fecha",
     "hora": "Hora",

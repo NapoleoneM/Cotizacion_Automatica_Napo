@@ -16,6 +16,8 @@
   let dia = "";                  // AAAA-MM-DD
   let hoja = { ordenes: [], dias: [] };
   let filtro = "todas";
+  const MONEDAS = { COP: "Venta de Colombia, en pesos", USD: "Venta de Estados Unidos, en dólares" };
+  let moneda = "ambas";          // «ambas», «cop» o «usd»: ventas de Colombia y de Estados Unidos
   let lectura = null;            // lo leído que todavía no está en la hoja. Aquí vive la imagen, y solo aquí
   let leyendo = null;            // la captura que está en la fila: { turno, antes, segundos, cancelada }
   let nota = null;
@@ -212,7 +214,7 @@
       if (!d.ordenes.length) { nota = { texto: d.avisos[0] || "No encontré órdenes en esa captura." }; return; }
       const primera = d.ordenes.findIndex(o => o.alertas.length);
       lectura = { dia: suDia, url: URL.createObjectURL(imagen), ancho: d.ancho, alto: d.alto, avisos: d.avisos, activa: Math.max(0, primera), envio: crypto.randomUUID(),
-                  ordenes: d.ordenes.map(o => ({ campos: o.campos, impuestos: o.impuestos, dudas: o.dudas, alertas: o.alertas, franja: o.franja })) };
+                  ordenes: d.ordenes.map(o => ({ campos: o.campos, moneda: o.moneda, dolares: o.dolares, impuestos: o.impuestos, dudas: o.dudas, alertas: o.alertas, franja: o.franja })) };
     } catch (e) { if (e.estado !== 401 && !mia.cancelada) nota = { texto: e.message }; } finally { if (leyendo === mia) { leyendo = null; pintarArriba(); } }
   }
   // La captura se atiende por turnos. Preguntar cuesta poco y el servidor dice cada cuánto, para no gastar el
@@ -242,7 +244,7 @@
     if (mia.turno) soltarTurno(mia);
   }
   function soltarLectura() { if (lectura) URL.revokeObjectURL(lectura.url); lectura = null; }
-  const paraEnviar = (L, i = -1, cambio = {}) => ({ dia: L.dia, envio: L.envio, ordenes: L.ordenes.map(({ campos, impuestos, dudas }, k) => ({ campos, impuestos, dudas, ...(k === i && cambio) })) });
+  const paraEnviar = (L, i = -1, cambio = {}) => ({ dia: L.dia, envio: L.envio, ordenes: L.ordenes.map(({ campos, moneda, impuestos, dudas }, k) => ({ campos, moneda, impuestos, dudas, ...(k === i && cambio) })) });
 
   function tarjetaLectura() {
     const L = lectura, t = el("div", "o-tarjeta"), pie = el("div", "o-pie"), txt = el("div"), bot = el("div"), foto = el("div", "o-foto"), capa = el("div"), img = el("img"), marco = el("i"), lista = el("div");
@@ -266,12 +268,13 @@
         const num = DINERO.includes(c) ? " o-num" : "", duda = malos.has(c) ? " duda" : "";
         if (!es) { f.append(el("span", (num + duda + (c === "cliente" ? " o-nombre" : "")).trim(), mostrar(c, o.campos[c]) || "—")); return; }
         const l = el("label", (num + " o-" + c).trim()), x = el("input", (num + duda).trim()); x.value = loEscrito(o, c); x.spellcheck = false; x.dataset.campo = c;
-        x.onchange = () => corregir(i, c, x.value); x.onblur = () => { x.value = loEscrito(o, c); }; l.append(el("small", "", ROTULOS[c]), x); f.append(l);
+        x.onchange = () => corregir(i, c, x.value); x.onblur = () => { x.value = loEscrito(o, c); }; l.append(el("small", "", rotulo(o, c)), x); f.append(l);
       });
       if (es) { const p = el("p", "", o.alertas.map(a => a.mensaje).join(" · ")); p.hidden = !o.alertas.length; f.append(p); }
       if (!es) { f.type = "button"; f.onclick = () => { L.activa = i; pintarFilas(); enfocar(); }; }
       return f;
     };
+    const rotulo = (o, c) => c === "neto" ? `${ROTULOS[c]} · ${o.dolares ? "USD" : "COP"}` : ROTULOS[c];
     const pintarFilas = () => { lista.replaceChildren(...L.ordenes.map((_, i) => fila(i))); resumen(); };
     // Lo que se ve en un cuadro: lo que la persona escribió y va en camino, o lo último que confirmó el servidor.
     const loEscrito = (o, c) => o.enCamino?.has(c) ? o.enCamino.get(c) : entero(c, o.campos[c]);
@@ -281,6 +284,7 @@
         if (i !== L.activa) { f.replaceWith(fila(i)); return; }
         const o = L.ordenes[i], malos = new Set(o.alertas.flatMap(a => a.campos)), p = f.querySelector("p");
         f.querySelectorAll("input").forEach(x => { x.classList.toggle("duda", malos.has(x.dataset.campo)); if (x !== document.activeElement || (x.dataset.campo === campo && x.value === escrito)) x.value = loEscrito(o, x.dataset.campo); });
+        f.querySelector(".o-neto small").textContent = rotulo(o, "neto");
         p.textContent = o.alertas.map(a => a.mensaje).join(" · "); p.hidden = !o.alertas.length;
       });
       resumen();
@@ -294,7 +298,7 @@
         const cambio = { campos: { ...o.campos, [campo]: escrito.trim() || null }, dudas: o.dudas.map(d => ({ ...d, campos: d.campos.filter(c => c !== campo) })).filter(d => d.campos.length) };
         try {
           const r = await pedir("/validar", { json: paraEnviar(L, i, cambio) });
-          o.dudas = cambio.dudas; r.ordenes.forEach((v, k) => { L.ordenes[k].campos = v.campos; L.ordenes[k].alertas = v.alertas; });
+          o.dudas = cambio.dudas; r.ordenes.forEach((v, k) => { Object.assign(L.ordenes[k], { campos: v.campos, alertas: v.alertas, dolares: v.dolares }); });
         } catch (e) { malas++; if (lectura === L && e.estado !== 401) avisar(`${ROTULOS[campo]}: ${e.message}`); }
         if (o.enCamino.get(campo) === escrito) o.enCamino.delete(campo);
         if (lectura === L) ponerAlDia(campo, escrito);
@@ -305,17 +309,20 @@
       document.activeElement?.blur?.();
       await enFila; if (malas !== iban || lectura !== L) return;      // lo último que escribió no sirvió: se queda para que lo vea
       let nuevas;
+      lista.inert = true;        // lo que se escriba mientras se registra ya no alcanzaría a entrar
       try {
         const { resultado } = await pedir("/registrar", { json: paraEnviar(L) });
-        nuevas = resultado.filter(r => r.que === "nueva").length; const ya = resultado.filter(r => r.que !== "nueva"), mias = ya.filter(r => r.dia), ajenas = ya.length - mias.length;
-        soltarLectura();
+        nuevas = resultado.filter(r => r.que === "nueva").length; const parecidas = resultado.filter(r => r.que === "parecida").length, ya = resultado.filter(r => r.que === "repetida"), mias = ya.filter(r => r.dia), ajenas = ya.length - mias.length;
+        soltarLectura(); moneda = "ambas"; if (filtro === "revisadas") filtro = "todas";      // que lo recién pasado se vea
         const partes = [];
         if (mias.length) partes.push(`${mias.length === 1 ? "1 ya estaba" : mias.length + " ya estaban"} en la hoja (${[...new Set(mias.map(r => diaLargo(r.dia)))].join(", ")})`);
         if (ajenas) partes.push(`${ajenas === 1 ? "1 ya la registró" : ajenas + " ya las registró"} otra persona`);
+        const dobles = partes.length ? ` ${partes.join(" y ")}: no se ${ya.length === 1 ? "duplicó" : "duplicaron"}.` : "";
+        const casi = parecidas ? ` ${parecidas === 1 ? "1 sin número es igual a una que ya está en la hoja y no se agregó. Si es otra orden, vuelve a leerla y escríbele el número." : `${parecidas} sin número son iguales a otras que ya están en la hoja y no se agregaron. Si son otras órdenes, vuelve a leerlas y escríbeles el número.`}` : "";
         const entro = nuevas ? `${nuevas === 1 ? "Entró" : "Entraron"} ${ordenes(nuevas)}` : "No entró ninguna orden nueva";
-        nota = partes.length ? { texto: `${entro}. ${partes.join(" y ")}: no se ${ya.length === 1 ? "duplicó" : "duplicaron"}.`, bien: true } : null;
+        nota = dobles || casi ? { texto: `${entro}.${dobles}${casi}`, bien: true } : null;
         if (!nota) avisar(`${ordenes(nuevas)} en la hoja. La captura se borró`);
-      } catch (e) { if (e.estado !== 401) avisar(e.message); return; }
+      } catch (e) { lista.inert = false; if (e.estado !== 401) avisar(e.message); return; }
       await abrirDia(d);
     }
     pie.append(txt, bot); t.append(pie);
@@ -327,16 +334,19 @@
   // ---------- la hoja
   function pintarHoja() {
     const z = $("#o-abajo"); if (!z) return;
-    const t = el("div", "o-tarjeta o-hoja"), arriba = el("div", "o-arriba"), g = el("div", "o-grupo"), todas = hoja.ordenes;
-    cuentas().forEach(([k, x]) => {
-      const b = el("button", k === filtro ? "si" : "", x); b.type = "button"; b.setAttribute("aria-pressed", k === filtro); b.onclick = () => { filtro = k; pintarHoja(); }; g.append(b);
-    });
-    arriba.append(el("h2", "", diaLargo(dia)), g);
+    const t = el("div", "o-tarjeta o-hoja"), arriba = el("div", "o-arriba"), todas = hoja.ordenes, mandos = el("div", "o-filtros");
+    const grupo = (nombre, elegido, opciones, elegir) => {
+      const g = el("div", "o-grupo"); g.setAttribute("role", "group"); g.setAttribute("aria-label", nombre);
+      opciones.forEach(([k, x, dice]) => { const b = el("button", k === elegido ? "si" : "", x); b.type = "button"; if (dice) b.title = dice; b.setAttribute("aria-pressed", k === elegido); b.onclick = () => { elegir(k); pintarHoja(); }; g.append(b); });
+      return g;
+    };
+    mandos.append(grupo("Moneda", moneda, monedas(), k => { moneda = k; }), grupo("Estado", filtro, cuentas(), k => { filtro = k; }));
+    arriba.append(el("h2", "", diaLargo(dia)), mandos);
     const rueda = el("div", "o-rueda"), tabla = el("table"), cab = el("tr"), cuerpo = el("tbody"), H = el("thead"), previo = $(".o-rueda", z)?.scrollTop || 0;
-    CAMPOS.forEach(c => cab.append(el("th", DINERO.includes(c) ? "o-num" : "", ROTULOS[c]))); if (yo.jefa) cab.append(el("th", "", "Asesor")); cab.append(el("th", "", "Estado"), el("th"));
-    const visibles = todas.filter(o => filtro === "todas" || (filtro === "revisadas") === o.revisado);
+    CAMPOS.forEach(c => cab.append(el("th", DINERO.includes(c) ? "o-num" : "", ROTULOS[c]))); cab.append(el("th", "moneda", "Moneda")); if (yo.jefa) cab.append(el("th", "", "Asesor")); cab.append(el("th", "", "Estado"), el("th"));
+    const visibles = todas.filter(deLaMoneda).filter(o => filtro === "todas" || (filtro === "revisadas") === o.revisado);
     visibles.forEach(o => cuerpo.append(filaHoja(o)));
-    if (!visibles.length) { const r = el("tr"), d = el("td", "vacia", todas.length ? "No hay órdenes con ese filtro" : "Todavía no hay órdenes de este día"); d.colSpan = CAMPOS.length + (yo.jefa ? 3 : 2); r.append(d); cuerpo.append(r); }
+    if (!visibles.length) { const r = el("tr"), d = el("td", "vacia", todas.length ? "No hay órdenes con ese filtro" : "Todavía no hay órdenes de este día"); d.colSpan = CAMPOS.length + (yo.jefa ? 4 : 3); r.append(d); cuerpo.append(r); }
     H.append(cab); tabla.append(H, cuerpo); if (todas.length) tabla.append(totales(todas)); rueda.append(tabla);
     const D = el("div", "o-dias"), lista = new Map(hoja.dias.map(d => [d.dia, d])); if (!lista.has(dia)) lista.set(dia, { dia, pendientes: 0 });
     [...lista.values()].sort((a, b) => a.dia.localeCompare(b.dia)).forEach(d => {
@@ -346,15 +356,21 @@
     D.append(el("span", "o-sub", "Cada cambio se guarda al instante"));
     t.append(arriba, rueda, D); repintando = true; z.replaceChildren(t); repintando = false; rueda.scrollTop = previo;
   }
-  const cuentas = () => {
-    const todas = hoja.ordenes.length, pen = hoja.ordenes.filter(o => !o.revisado).length;
+  const deLaMoneda = o => moneda === "ambas" || (moneda === "usd") === o.dolares;
+  const monedas = () => {
+    const usd = hoja.ordenes.filter(o => o.dolares).length;
+    return [["ambas", "Ambas", "Todas las órdenes"], ["cop", `COP ${hoja.ordenes.length - usd}`, MONEDAS.COP], ["usd", `USD ${usd}`, MONEDAS.USD]];
+  };
+  const cuentas = () => {            // las de la moneda elegida
+    const suyas = hoja.ordenes.filter(deLaMoneda), todas = suyas.length, pen = suyas.filter(o => !o.revisado).length;
     return [["todas", `Todas ${todas}`], ["pendientes", `Pendientes ${pen}`], ["revisadas", `Revisadas ${todas - pen}`]];
   };
   // El total es siempre el del día completo, sin importar el filtro. Se suma en centavos enteros: sin decimales no hay redondeos.
-  // EFFI pone «$» a los pesos y a los dólares: cada moneda se suma aparte.
+  // EFFI pone «$» a los pesos y a los dólares: cada moneda se suma aparte. Con una moneda elegida, solo sale la suya.
   function totales(todas) {
     const pie = el("tfoot"), dolares = todas.filter(o => o.dolares), pesos = todas.filter(o => !o.dolares);
-    if (!dolares.length) pie.append(filaTotal("Total del día", pesos));
+    if (moneda !== "ambas") { const suyas = moneda === "usd" ? dolares : pesos; if (suyas.length) pie.append(filaTotal(moneda === "usd" ? "Total en dólares" : "Total en pesos", suyas)); }
+    else if (!dolares.length) pie.append(filaTotal("Total del día", pesos));
     else { if (pesos.length) pie.append(filaTotal("Total en pesos", pesos)); pie.append(filaTotal("Total en dólares", dolares)); }
     return pie;
   }
@@ -368,7 +384,7 @@
       const suma = todas.reduce((s, o) => o.campos[c] == null ? s : s + centavos(o.campos[c]), 0n), t = String(suma).padStart(3, "0");
       r.append(el("td", "o-num", plata(`${t.slice(0, -2)}.${t.slice(-2)}`)));
     });
-    sobra.colSpan = yo.jefa ? 3 : 2; r.append(sobra); return r;
+    sobra.colSpan = yo.jefa ? 4 : 3; r.append(sobra); return r;
   }
   function filaHoja(o) {
     const r = el("tr"), malos = new Map(); r.dataset.id = o.id;
@@ -390,6 +406,10 @@
       };
       r.append(d);
     });
+    const M = el("td", "moneda"), m = el("button", "o-moneda" + (o.dolares ? " usd" : ""), o.dolares ? "USD" : "COP"); m.type = "button";
+    m.title = `${MONEDAS[o.dolares ? "USD" : "COP"]}. Oprime para cambiarla a ${o.dolares ? "COP" : "USD"}`;
+    m.onclick = async () => { if (m.disabled) return; m.disabled = true; await editar(o, "moneda", o.dolares ? "COP" : "USD", m); m.disabled = false; };
+    M.append(m); r.append(M);
     if (yo.jefa) { const d = el("td", "asesor", o.asesor); d.title = o.asesor; r.append(d); }
     const e = el("td"), b = el("button", "o-estado" + (o.revisado ? " si" : ""), o.revisado ? "Revisado" : "Pendiente"), q = el("td"), x = el("button", "o-quitar");
     b.type = x.type = "button"; b.dataset.i = o.revisado ? "ok" : "reloj"; x.dataset.i = "x"; x.title = "Quitar de la hoja"; x.setAttribute("aria-label", "Quitar de la hoja");
@@ -405,7 +425,7 @@
     if (id && campo && id !== String(nueva.id)) {     // está escribiendo en otra fila: no se le quita el cursor
       $(`#o-abajo tr[data-id="${nueva.id}"]`)?.replaceWith(filaHoja(nueva));
       $("#o-abajo tfoot")?.replaceWith(totales(hoja.ordenes));
-      document.querySelectorAll("#o-abajo .o-grupo button").forEach((b, k) => { b.textContent = cuentas()[k][1]; });
+      document.querySelectorAll("#o-abajo .o-grupo button").forEach((b, k) => { b.textContent = [...monedas(), ...cuentas()][k][1]; });
       return;
     }
     pintarHoja(); if (!id || !campo) return;
@@ -421,7 +441,7 @@
   // Cada cambio espera al anterior de la misma orden. Si salieran juntos, el segundo llevaría la versión vieja y
   // parecería que otra persona cambió la orden.
   function enTurno(id, hacer) {
-    const mio = (turnos.get(id) || Promise.resolve()).then(hacer).finally(() => { if (turnos.get(id) === mio) turnos.delete(id); });
+    const mio = (turnos.get(id) || Promise.resolve()).catch(() => {}).then(hacer).finally(() => { if (turnos.get(id) === mio) turnos.delete(id); });
     turnos.set(id, mio); return mio;
   }
   const laDeAhora = o => hoja.ordenes.find(x => x.id === o.id) || o;
@@ -430,9 +450,9 @@
     const listo = () => { if (porGuardar.get(clave) === valor) porGuardar.delete(clave); };
     return enTurno(o.id, async () => {
       const actual = laDeAhora(o);
-      if (actual.campos[campo] !== o.campos[campo]) { listo(); cambiarFila(actual); avisar(`${ROTULOS[campo]}: alguien lo cambió mientras escribías. Te muestro cómo quedó.`); return; }
+      if (campo in actual.campos && actual.campos[campo] !== o.campos[campo]) { listo(); cambiarFila(actual); avisar(`${ROTULOS[campo]}: alguien lo cambió mientras escribías. Te muestro cómo quedó.`); return; }
       try { const nueva = await pedir(`/${o.id}/editar`, { json: { version: actual.version, campo, valor } }); listo(); cambiarFila(nueva); }
-      catch (e) { listo(); celda.textContent = mostrar(campo, actual.campos[campo]); if (!e.cuerpo?.actual) cambiarFila(actual); await choque(e); }
+      catch (e) { listo(); if (campo in actual.campos) celda.textContent = mostrar(campo, actual.campos[campo]); if (!e.cuerpo?.actual) cambiarFila(actual); await choque(e); }
     });
   }
   const estado = (o, revisado) => enTurno(o.id, () => cambiarEstado(o, revisado));

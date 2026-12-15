@@ -6,8 +6,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .modelos import CAMPOS_DINERO, Estado, Fila
-from .moneda import valor_en_dolares
+from .modelos import CAMPOS_DINERO, Estado, Fila, Moneda
+from .moneda import moneda_de
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +29,6 @@ def sumar(filas: Iterable[Fila]) -> Totales:
 
 
 def sumar_por_moneda(filas: Iterable[Fila]) -> tuple[Totales, Totales]:
-    """(en pesos, en dólares). Una orden sin ningún valor cuenta con las de pesos, que es donde se nota que falta."""
+    """(en pesos, en dólares). Una orden sin ningún valor y sin tienda cuenta con las de pesos."""
     filas = list(filas)
-    dolares = [f for f in filas if valor_en_dolares(f.orden)]
-    return sumar(f for f in filas if not valor_en_dolares(f.orden)), sumar(dolares)
+    return tuple(sumar(f for f in filas if moneda_de(f.orden) is m) for m in (Moneda.COP, Moneda.USD))

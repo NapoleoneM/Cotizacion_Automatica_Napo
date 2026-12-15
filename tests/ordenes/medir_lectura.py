@@ -21,9 +21,10 @@ RAIZ = Path(__file__).resolve().parents[2]
 MODELOS = Path(os.environ.get("ORDENES_MODELOS", RAIZ / "modelos"))
 sys.path[:0] = [str(RAIZ), str(RAIZ / "tests" / "ordenes")]
 
-from capturas_sinteticas import VARIANTES_EFFI, dibujar, dibujar_effi, inventar, variantes  # noqa: E402
+from capturas_sinteticas import VARIANTES_EFFI, dibujar, dibujar_effi, en_dolares, inventar, variantes  # noqa: E402
 
 from core.ordenes.dominio.modelos import CAMPOS  # noqa: E402
+from core.ordenes.dominio.moneda import moneda_de  # noqa: E402
 from core.ordenes.dominio.validacion import Contexto, validar  # noqa: E402
 from core.ordenes.lectura.listado import leer_listado, lugares_por_leer  # noqa: E402
 from core.ordenes.lectura.ocr import Lector  # noqa: E402
@@ -53,6 +54,8 @@ def comparar(lectura, verdad):
                 avisados += 1
             else:
                 callados.append((campo, valor, real[campo]))
+        if "moneda" in real and moneda_de(leida.orden) != real["moneda"] and not any(a.codigo == "moneda" for a in alertas):
+            callados.append(("moneda", moneda_de(leida.orden), real["moneda"]))
     return bien, vacios, avisados, callados
 
 
@@ -62,7 +65,8 @@ def medir(nombre: str, semillas: int) -> dict:
     for semilla in range(semillas):
         azar = random.Random(semilla * 100 + len(nombre))
         if nombre in VARIANTES_EFFI:
-            hoja = dibujar_effi(inventar(1 + semilla % 3, azar, DIA), azar, **VARIANTES_EFFI[nombre])
+            filas = [{**f, "moneda": "COP"} for f in inventar(1 + semilla % 3, azar, DIA)]
+            hoja = dibujar_effi(en_dolares(filas, {0} if semilla % 2 else set()), azar, **VARIANTES_EFFI[nombre])
         else:
             hoja = dibujar(inventar(6, azar, DIA), azar, variantes()[nombre])
         salida = io.BytesIO()

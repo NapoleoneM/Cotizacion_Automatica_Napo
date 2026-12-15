@@ -15,7 +15,7 @@ from decimal import Decimal
 from .dinero import CENTAVO, escribir_dinero
 from .fechas import fecha_larga
 from .modelos import CAMPOS, CAMPOS_DINERO, ROTULOS, Alerta, Orden
-from .moneda import valor_en_dolares
+from .moneda import duda_de_moneda
 from .numero import es_numero
 
 IVA = Decimal("0.19")
@@ -82,9 +82,9 @@ def _otro_dia(orden: Orden, contexto: Contexto) -> Iterable[Alerta]:
 
 
 def _moneda(orden: Orden, _: Contexto) -> Iterable[Alerta]:
-    campo = valor_en_dolares(orden)
-    if campo:
-        yield Alerta("moneda", (campo,), "Valor muy bajo para pesos: se suma aparte, en dólares. Confirma que lo sea")
+    duda = duda_de_moneda(orden)
+    if duda:
+        yield Alerta("moneda", (duda[0],), duda[1])
 
 
 REGLAS: tuple[Callable[[Orden, Contexto], Iterable[Alerta]], ...] = (

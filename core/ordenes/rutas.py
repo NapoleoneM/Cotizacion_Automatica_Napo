@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import Path as Ruta
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -25,13 +26,13 @@ from .acceso import Acceso, EsJefa, NombreInvalido, Persona
 from .almacen import Almacen, Cambio, DiaLleno, Guardada, NoExiste, Repetida
 from .base import Base
 from .cliente_lector import CapturaRechazada, ClienteLector, LectorCaido
-from .cuerpos import Activar, Anular, Borrar, CambiarEstado, Editar, Leida, NuevaLlave, Registrar
+from .cuerpos import MAX_ID, Activar, Anular, Borrar, CambiarEstado, Editar, Leida, NuevaLlave, Registrar
 from .dominio.dinero import leer_dinero
 from .dominio.dudas import leer_dudas
 from .dominio.estados import FaltaConfirmar, devolver, editar, nueva, revisar
 from .dominio.fechas import leer_fecha, leer_hora, nombre_libro
-from .dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Estado, Fila, Orden
-from .dominio.moneda import valor_en_dolares
+from .dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Estado, Fila, Moneda, Orden
+from .dominio.moneda import moneda_de
 from .dominio.numero import es_numero
 from .dominio.validacion import Contexto, validar
 from .errores import donde
@@ -151,6 +152,8 @@ def leer_valor(campo: str, texto: str | None) -> object:
         valor = leer_fecha(texto)
     elif campo == "hora":
         valor = leer_hora(texto)
+    elif campo == "moneda":
+        valor = Moneda(texto) if texto in set(Moneda) else None
     elif campo == "numero":
         valor = texto.upper() if es_numero(texto.upper()) else None
     else:
@@ -165,13 +168,26 @@ _COMO_ES = {
     "hora": "Escribe la hora así: 16:42",
     "numero": "La orden es ORA- y seis dígitos",
     "cliente": "El nombre es demasiado largo",
+    "moneda": "La moneda es COP o USD",
 }
 
 
-def _leida(o: Leida, dia: date) -> tuple[Orden, Contexto, tuple[Alerta, ...]]:
-    valores = {c: leer_valor(c, o.campos.get(c)) for c in CAMPOS}
+def _leida(o: Leida, dia: date, leer: Callable[[str, str | None], object] = leer_valor) -> tuple[Orden, Contexto, tuple[Alerta, ...]]:
+    valores = {c: leer(c, o.campos.get(c)) for c in CAMPOS}
     impuestos = leer_dinero(o.impuestos) if o.impuestos else None
-    return Orden(**valores), Contexto(dia, impuestos), leer_dudas((d.codigo, d.campos) for d in o.dudas)
+    return (
+        Orden(**valores, moneda=Moneda(o.moneda) if o.moneda else None),
+        Contexto(dia, impuestos),
+        leer_dudas((d.codigo, d.campos) for d in o.dudas),
+    )
+
+
+def _lo_que_sirva(campo: str, texto: str | None) -> object:
+    """Para lo que manda el lector: un dato que no se entiende queda vacío y con alerta, y los demás se entregan."""
+    try:
+        return leer_valor(campo, texto)
+    except ValorInvalido:
+        return None
 
 
 def _leidas(ordenes: list[Leida], dia: date) -> list[tuple[Orden, Contexto, tuple[Alerta, ...]]]:
@@ -186,7 +202,7 @@ def _mal_escrito(campo: str) -> Negado:
 
 
 def _con_alertas(orden: Orden, contexto: Contexto, dudas: tuple[Alerta, ...]) -> dict:
-    return {"campos": _campos(orden), "alertas": _alertas((*dudas, *validar(orden, contexto)))}
+    return {"campos": _campos(orden), "dolares": moneda_de(orden) is Moneda.USD, "alertas": _alertas((*dudas, *validar(orden, contexto)))}
 
 
 # ---------- lo que sale
@@ -206,7 +222,7 @@ def _vista(g: Guardada, persona: Persona) -> dict:
         "id": g.id,
         "version": g.version,
         "campos": _campos(f.orden),
-        "dolares": valor_en_dolares(f.orden) is not None,
+        "dolares": moneda_de(f.orden) is Moneda.USD,
         "revisado": f.estado is Estado.REVISADO,
         "revisado_por": f.revisado_por,
         "revisado_el": f.revisado_el.isoformat() if f.revisado_el else None,
@@ -327,10 +343,10 @@ async def mirar_turno(turno_id: str, request: Request, s: Servicios, persona: Qu
         if turno.error:
             raise turno.error
         leido = turno.leido
-        ordenes = [{**o.model_dump(), **_con_alertas(*_leida(o, dia))} for o in leido.ordenes]
+        ordenes = [{**o.model_dump(), **_con_alertas(*_leida(o, dia, _lo_que_sirva))} for o in leido.ordenes]
     except CapturaRechazada as error:
         raise Negado(422, str(error)) from None
-    except (LectorCaido, ValorInvalido) as error:
+    except LectorCaido as error:
         log.error("el lector no contestó bien: %s", type(error).__name__)
         raise Negado(503, "El lector se está reiniciando. Vuelve a intentar en unos segundos.") from None
     log.info("captura leída: %d órdenes (persona %d)", len(ordenes), persona.id)
@@ -386,8 +402,11 @@ def hoja(dia: str, s: Servicios, persona: Quien) -> dict:
     }
 
 
+IdOrden = Annotated[int, Ruta(ge=1, le=MAX_ID)]
+
+
 @router.post("/{orden_id}/editar")
-def editar_orden(orden_id: int, cuerpo: Editar, s: Servicios, persona: Quien) -> dict:
+def editar_orden(orden_id: IdOrden, cuerpo: Editar, s: Servicios, persona: Quien) -> dict:
     try:
         valor = leer_valor(cuerpo.campo, cuerpo.valor)
     except ValorInvalido:
@@ -400,7 +419,7 @@ def editar_orden(orden_id: int, cuerpo: Editar, s: Servicios, persona: Quien) ->
 
 
 @router.post("/{orden_id}/estado")
-def cambiar_estado(orden_id: int, cuerpo: CambiarEstado, s: Servicios, persona: Quien) -> dict:
+def cambiar_estado(orden_id: IdOrden, cuerpo: CambiarEstado, s: Servicios, persona: Quien) -> dict:
     def como(g: Guardada) -> Fila:
         return revisar(g.fila, persona.nombre, ahora(), confirma=cuerpo.confirma) if cuerpo.revisado else devolver(g.fila)
 
@@ -421,7 +440,7 @@ def _cambiar(s: Servicio, persona: Persona, orden_id: int, version: int, como: C
 
 
 @router.post("/{orden_id}/borrar")
-def borrar(orden_id: int, cuerpo: Borrar, s: Servicios, persona: Quien) -> dict:
+def borrar(orden_id: IdOrden, cuerpo: Borrar, s: Servicios, persona: Quien) -> dict:
     try:
         s.almacen.borrar(persona, orden_id, cuerpo.version)
     except NoExiste:

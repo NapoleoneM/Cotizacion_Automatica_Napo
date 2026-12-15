@@ -6,9 +6,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .dominio.modelos import CAMPOS
+from .dominio.modelos import CAMPOS, EDITABLES
 
 MAX_LEIDAS = 60
+MAX_ID = 2**63 - 1  # el entero más grande que cabe en la base
 
 
 class _Cuerpo(BaseModel):
@@ -26,6 +27,7 @@ class Duda(_Cuerpo):
 
 class Leida(_Cuerpo):
     campos: dict[str, str | None] = Field(max_length=len(CAMPOS))
+    moneda: Literal["COP", "USD"] | None = None
     impuestos: str | None = Field(None, max_length=30)
     dudas: list[Duda] = Field(default=[], max_length=40)
 
@@ -37,19 +39,19 @@ class Registrar(_Cuerpo):
 
 
 class Editar(_Cuerpo):
-    version: int = Field(ge=1)
-    campo: Literal[*CAMPOS]
+    version: int = Field(ge=1, le=MAX_ID)
+    campo: Literal[*EDITABLES]
     valor: str = Field(max_length=200)
 
 
 class CambiarEstado(_Cuerpo):
-    version: int = Field(ge=1)
+    version: int = Field(ge=1, le=MAX_ID)
     revisado: bool
     confirma: bool = False
 
 
 class Borrar(_Cuerpo):
-    version: int = Field(ge=1)
+    version: int = Field(ge=1, le=MAX_ID)
 
 
 class NuevaLlave(_Cuerpo):
@@ -57,7 +59,7 @@ class NuevaLlave(_Cuerpo):
 
 
 class Anular(_Cuerpo):
-    persona: int = Field(ge=1)
+    persona: int = Field(ge=1, le=MAX_ID)
 
 
 # ---------- del lector

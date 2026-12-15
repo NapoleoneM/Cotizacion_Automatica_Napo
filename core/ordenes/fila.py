@@ -58,7 +58,7 @@ class FilaDeCapturas:
     def entrar(self, persona: int, datos: bytes) -> Turno:
         self._limpiar()
         pendientes = self._pendientes()
-        if sum(t.persona == persona for t in pendientes) >= POR_PERSONA:
+        if sum(t.persona == persona for t in self._turnos.values()) >= POR_PERSONA:  # también las leídas sin recoger
             raise DemasiadasSuyas
         if len(pendientes) >= TOPE:
             raise FilaLlena

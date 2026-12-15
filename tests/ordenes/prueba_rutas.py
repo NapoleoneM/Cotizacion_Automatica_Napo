@@ -239,7 +239,7 @@ def prueba_sin_lector_lo_demas_sigue(ana, monkeypatch):
         (b'{"fallo": true}', 503),
         (b"[]", 503),
         (b'{"error": "La imagen esta danada"}', 422),
-        (DATO_MALO, 503),
+        (DATO_MALO, 200),
         (b'{"ancho":1,"alto":1,"avisos":[],"ordenes":[{"campos":{"cliente":5},"impuestos":null,"dudas":[],"franja":[0,1]}]}', 503),
         (b'{"ancho":1,"alto":1,"avisos":[],"ordenes":[{}]}', 503),
     ],
@@ -250,7 +250,15 @@ def prueba_el_lector_contesta_mal(ana, lector, caplog, respuesta, estado):
     with caplog.at_level(logging.DEBUG):
         r = ana.leer()
     assert r.status_code == estado, r.text
-    assert "Secreto" not in caplog.text + r.text
+    assert "Secreto" not in caplog.text + (r.text if estado != 200 else "")
+
+
+def prueba_un_dato_que_no_se_entiende_no_tumba_los_demas(ana, lector):
+    """Antes toda la captura salía con «el lector se está reiniciando», y volvía a pasar cada vez."""
+    lector.respuesta = lector.con([leida("ORA-278001", cliente="x" * 400, bruto="ilegible"), leida("ORA-278002")])
+    mala, buena = ana.leer().json()["ordenes"]
+    assert mala["campos"]["cliente"] is None and mala["campos"]["bruto"] is None and mala["campos"]["neto"] == "107100.00"
+    assert {"cliente", "bruto"} <= {c for a in mala["alertas"] for c in a["campos"]} and not buena["alertas"]
 
 
 # ---------- lo que no debe salir
@@ -427,13 +435,16 @@ def prueba_una_fila_sin_numero_no_se_duplica_al_repetir_la_captura(ana, jefa):
     """Una fila cortada llega sin número: si se pasa dos veces, el total no puede sumarla dos veces."""
     cortada = leida(None, hora="10:20:30", neto="4106510.44")
     assert ana.registrar(cortada).json()["resultado"][0]["que"] == "nueva"
-    assert ana.registrar(cortada).json()["resultado"] == [{"que": "repetida", "dia": HOY}]
+    assert ana.registrar(cortada).json()["resultado"] == [{"que": "parecida", "dia": HOY}]
     otra = leida(None, hora="10:25:00", neto="4106510.44")
     assert ana.registrar(otra).json()["resultado"][0]["que"] == "nueva"  # otra hora: es otra orden
     assert ana.registrar(cortada, dia="2026-12-14").json()["resultado"][0]["que"] == "nueva"  # otro día también
     assert jefa.registrar(cortada).json()["resultado"][0]["que"] == "nueva"  # y lo de otra persona no se toca ni se cuenta
-    vacia = {"campos": {"cliente": "Sin Datos"}, "impuestos": None, "dudas": []}
-    assert [ana.registrar(vacia).json()["resultado"][0]["que"] for _ in range(2)] == ["nueva", "nueva"]  # con un dato no se sabe
+    # Solo con los valores no se sabe si es la misma: entran las dos. Y las de un mismo envío son filas distintas.
+    solo_valores = leida(None, fecha=None, hora=None, cliente=None)
+    assert [ana.registrar(solo_valores).json()["resultado"][0]["que"] for _ in range(2)] == ["nueva", "nueva"]
+    gemela = leida(None, hora="08:00:00")
+    assert [r["que"] for r in ana.registrar(gemela, gemela).json()["resultado"]] == ["nueva", "nueva"]
 
 
 def prueba_la_hoja_dice_que_dia_es_hoy_y_cuales_van_en_dolares(ana):
@@ -443,3 +454,40 @@ def prueba_la_hoja_dice_que_dia_es_hoy_y_cuales_van_en_dolares(ana):
         "ORA-279001": False,
         "ORA-279002": True,
     }
+
+
+def prueba_la_moneda_llega_del_lector_se_guarda_y_se_cambia_a_mano(ana, lector):
+    dolares = {"bruto": "5200", "descuento": "0", "subtotal": "5200", "neto": "5200"}
+    lector.respuesta = lector.con(
+        [{**leida("ORA-279101", **dolares), "impuestos": "0", "moneda": "USD"}, {**leida("ORA-279102"), "moneda": "COP"}]
+    )
+    leidas = ana.leer().json()["ordenes"]
+    assert [(o["moneda"], o["dolares"], o["alertas"]) for o in leidas] == [("USD", True, []), ("COP", False, [])]
+    ana.registrar(*[{k: o[k] for k in ("campos", "moneda", "impuestos", "dudas")} for o in leidas])
+    hoja = {o["campos"]["numero"]: o for o in ana.hoja()}
+    assert hoja["ORA-279101"]["dolares"] and not hoja["ORA-279102"]["dolares"]
+    uno = hoja["ORA-279101"]
+    r = ana.post(f"/{uno['id']}/editar", {"version": 1, "campo": "moneda", "valor": "COP"}).json()
+    assert r["dolares"] is False and r["version"] == 2 and {o["dolares"] for o in ana.hoja()} == {False}
+    for malo in ("cop", "EUR", "$", "1"):
+        r = ana.post(f"/{uno['id']}/editar", {"version": 2, "campo": "moneda", "valor": malo})
+        assert r.status_code == 422 and r.json()["error"] == "La moneda es COP o USD"
+    assert ana.registrar({**leida("ORA-279103"), "moneda": "EUR"}).status_code == 422
+
+
+def prueba_numeros_que_no_caben_en_la_base(ana, jefa):
+    ana.registrar()
+    for n in (2**63, 10**30):
+        assert ana.post(f"/{n}/editar", {"version": 1, "campo": "cliente", "valor": "x"}).status_code == 422
+        assert ana.post(f"/{n}/borrar", {"version": 1}).status_code == 422
+        assert ana.post("/1/borrar", {"version": n}).status_code == 422
+        assert jefa.post("/llaves/anular", {"persona": n}).status_code == 422
+    assert ana.post(f"/{2**63 - 1}/borrar", {"version": 1}).status_code == 404 and len(ana.hoja()) == 1
+
+
+def prueba_el_mismo_envio_de_dos_personas_no_se_cruza(ana, jefa):
+    envio = str(uuid.uuid4())
+    assert ana.registrar(leida("ORA-279201"), envio=envio).json()["resultado"][0]["que"] == "nueva"
+    assert jefa.registrar(leida("ORA-279202"), envio=envio).json()["resultado"][0]["que"] == "nueva"
+    assert ana.registrar(leida("ORA-279201"), envio=envio).json()["resultado"][0]["que"] == "nueva"  # repetir devuelve lo mismo
+    assert len(jefa.hoja()) == 2

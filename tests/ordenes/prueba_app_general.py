@@ -158,12 +158,30 @@ def prueba_quitar_del_equipo_corta_tambien_la_llave(calculadora, servicio, jefa)
     jefa.http.post("/api/equipo/quitar", json={"nombre": "Íngrid"})
 
 
-def prueba_quitar_del_equipo_no_deja_por_fuera_a_una_jefa_ni_lo_puede_hacer_un_asesor(ana, jefa):
+def prueba_quitar_del_equipo_no_deja_por_fuera_a_una_jefa_ni_lo_puede_hacer_un_asesor(calculadora, servicio, ana, jefa):
     assert ana.http.post("/api/equipo/quitar", json={"nombre": "Elena"}).status_code == 403
     assert jefa.http.post("/api/equipo/quitar", json={"nombre": "Elena"}).json()["llave_anulada"] is False
     assert jefa.get("/llaves").status_code == 200
+    beto = Navegador(calculadora.app, servicio, "Beto")  # tiene llave, pero no está en el Equipo: por aquí no se le toca
+    assert jefa.http.post("/api/equipo/quitar", json={"nombre": "Beto"}).json() == {"ok": True, "quitadas": 0, "llave_anulada": False}
+    assert beto.get("/hoja/" + HOY).status_code == 200
     assert jefa.http.post("/api/equipo/quitar", json={"nombre": "Nadie Conocido"}).json() == {
         "ok": True,
         "quitadas": 0,
         "llave_anulada": False,
     }
+
+
+def prueba_un_rol_inventado_no_entra_ni_falsea_el_registro(jefa, caplog):
+    with caplog.at_level(logging.DEBUG):
+        r = jefa.http.post("/api/equipo/guardar", json={"nombre": "Falsa", "rol": "x\n2026 [INFO] Acceso falso", "turno": 1})
+    assert r.json() == {"error": "Ese rol no existe."} and "Acceso falso" not in caplog.text
+    assert "Falsa" not in {p["nombre"] for p in jefa.http.get("/api/equipo").json()["personas"]}
+
+
+@pytest.mark.parametrize("sitio", ["same-site", "cross-site"])
+def prueba_un_post_nacido_en_otra_pagina_no_hace_nada(web, sitio):
+    for ruta in ("/api/salir", "/api/actualizar-precios", "/api/retail"):
+        assert web.post(ruta, json={}, headers={"Sec-Fetch-Site": sitio}).status_code == 403, ruta
+    assert web.get("/api/equipo").status_code == 200  # la sesión sigue
+    assert web.post("/api/salir", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200

@@ -166,6 +166,16 @@ async def prueba_sin_lector_se_les_dice_a_todos_de_una(b):
 
 
 @con_banco
+async def prueba_las_leidas_sin_recoger_tambien_cuentan_para_el_tope(b):
+    for i in range(modulo.POR_PERSONA):
+        b.fila.entrar(1, f"{i}".encode())
+    await b.soltar(modulo.POR_PERSONA)  # ya se leyeron, pero nadie las ha recogido
+    with pytest.raises(DemasiadasSuyas):
+        b.fila.entrar(1, b"otra")
+    b.fila.entrar(2, b"de otra persona")
+
+
+@con_banco
 async def prueba_con_lecturas_muy_rapidas_la_espera_dice_un_segundo(b):
     for i in range(40):
         t = b.fila.entrar(i, b"x")
