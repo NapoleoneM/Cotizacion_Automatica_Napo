@@ -39,13 +39,14 @@ def entrar(pagina, url, pin):
     pagina.locator("#gate-pin").wait_for(state="visible")
     pagina.locator("#gate-pin").press_sequentially(pin)
     pagina.locator("#gate").wait_for(state="hidden")
-    pagina.wait_for_function("document.querySelectorAll('#panel-yo-sel option').length > 1")
+    pagina.locator("#panel-yo-sel option").nth(1).wait_for(state="attached")
+    pagina.locator("#panel-sello").wait_for()  # el reloj es una imagen: sin cargar no ocupa lugar
 
 
 def identificarse(pagina, nombre="Marta"):
     pagina.select_option("#panel-yo-sel", nombre)
     pagina.select_option("#mi-estado", "en_chat")
-    pagina.wait_for_function("!document.querySelector('#app-principal').classList.contains('bloqueado')")
+    pagina.locator("#app-principal:not(.bloqueado)").wait_for()
 
 
 def llenar(pagina):

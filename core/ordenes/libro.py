@@ -18,6 +18,7 @@ from .almacen import Guardada
 from .dominio.dinero import escribir_dinero
 from .dominio.fechas import nombre_pestana
 from .dominio.modelos import CAMPOS, CAMPOS_DINERO, ROTULOS
+from .dominio.totales import sumar
 
 TIPO = "application/vnd.oasis.opendocument.spreadsheet"
 _PREFIJOS = {"office": "office", "table": "table", "text": "text", "style": "style", "number": "datastyle", "fo": "xsl-fo-compatible"}
@@ -36,8 +37,11 @@ _ESTILOS = (
     '<number:number-style style:name="nD"><number:number number:decimal-places="2" number:min-decimal-places="2"'
     ' number:min-integer-digits="1" number:grouping="true"/></number:number-style>'
     + "".join(f'<style:style style:name="c{n}" style:family="table-cell" style:data-style-name="n{n}"/>' for n in "FHD")
-    + '<style:style style:name="cT" style:family="table-cell"><style:table-cell-properties fo:background-color="#f5b81f"/>'
-    '<style:text-properties fo:font-weight="bold" fo:color="#241800"/></style:style>'
+    + "".join(
+        f'<style:style style:name="{nombre}" style:family="table-cell"{numero}><style:table-cell-properties fo:background-color="#f5b81f"/>'
+        '<style:text-properties fo:font-weight="bold" fo:color="#241800"/></style:style>'
+        for nombre, numero in (("cT", ""), ("cS", ' style:data-style-name="nD"'))
+    )
 )
 
 
@@ -64,11 +68,23 @@ def hacer_libro(ordenes: Sequence[Guardada], *, con_asesor: bool) -> bytes:
 
 
 def _hoja(nombre: str, columnas: Sequence[str], ordenes: Iterable[Guardada]) -> str:
+    ordenes = list(ordenes)
     rotulos = {**ROTULOS, "estado": "Estado", "revisado_por": "Revisado por", "revisado_el": "Revisado el", "asesor": "Asesor"}
     titulo = "".join(_celda(rotulos[c], estilo="cT") for c in columnas)
     filas = "".join(f"<table:table-row>{''.join(_celda(_valor(g, c)) for c in columnas)}</table:table-row>" for g in ordenes)
+    filas += _total(columnas, ordenes) if ordenes else ""
     anchos = "".join(f'<table:table-column table:style-name="a{i}"/>' for i in range(len(columnas)))
     return f"<table:table table:name={quoteattr(nombre)}>{anchos}<table:table-row>{titulo}</table:table-row>{filas}</table:table>"
+
+
+def _total(columnas: Sequence[str], ordenes: Sequence[Guardada]) -> str:
+    """La última fila de la pestaña. Son valores y no fórmulas: el libro es una copia de lo que hay en la hoja."""
+    t = sumar(g.fila for g in ordenes)
+    dice = {"fecha": "Total del día", "numero": f"{t.ordenes} {'orden' if t.ordenes == 1 else 'órdenes'}", **t.valores}
+    if t.incompletas:
+        dice["cliente"] = f"Faltan valores en {t.incompletas}"
+    celdas = (_celda(dice.get(c), estilo="cS" if c in CAMPOS_DINERO else "cT") for c in columnas)
+    return f"<table:table-row>{''.join(celdas)}</table:table-row>"
 
 
 def _valor(g: Guardada, columna: str) -> object:
@@ -83,9 +99,9 @@ def _valor(g: Guardada, columna: str) -> object:
 
 def _celda(valor: object, estilo: str = "") -> str:
     if valor is None:
-        return "<table:table-cell/>"
+        return f'<table:table-cell table:style-name="{estilo}"/>' if estilo else "<table:table-cell/>"
     if isinstance(valor, Decimal):
-        return _tipo("cD", "float", f'office:value="{valor:f}"', escribir_dinero(valor))
+        return _tipo(estilo or "cD", "float", f'office:value="{valor:f}"', escribir_dinero(valor))
     if isinstance(valor, date) and not isinstance(valor, datetime):
         return _tipo("cF", "date", f'office:date-value="{valor.isoformat()}"', f"{valor:%d/%m/%Y}")
     if isinstance(valor, time):

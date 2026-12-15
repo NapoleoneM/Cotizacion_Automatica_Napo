@@ -84,15 +84,19 @@
 .o-grupo button.si { background: var(--primario); color: var(--on-primario); border-radius: 18px; }
 .o-rueda { overflow: auto; max-height: 62vh; scrollbar-width: thin; }
 .o-hoja table { border-collapse: separate; border-spacing: 0; width: 100%; }
-.o-hoja th { position: sticky; top: 0; z-index: 2; background: var(--card-int); text-align: left; font-size: 12px; line-height: 16px; color: var(--texto-suave); font-weight: 650; padding: 8px 9px; white-space: nowrap; }
-.o-hoja td { padding: 0 9px; height: 42px; border-bottom: 1px solid var(--filete); white-space: nowrap; }
+.o-hoja th { position: sticky; top: 0; z-index: 2; background: var(--card-int); text-align: left; font-size: 12px; line-height: 16px; color: var(--texto-suave); font-weight: 650; padding: 8px; white-space: nowrap; }
+.o-hoja td { padding: 0 8px; height: 42px; border-bottom: 1px solid var(--filete); white-space: nowrap; }
+/* En el portátil, con Turnos al lado, la hoja de la jefa tiene once columnas en 1.000 px. */
+@media (min-width: 1300px) and (max-width: 1500px) { .o-hoja th, .o-hoja td { padding-left: 6px; padding-right: 6px; } }
 .o-hoja th:first-child, .o-hoja td:first-child { padding-left: 18px; }
-.o-hoja td.cliente { width: 34%; min-width: 150px; white-space: normal; line-height: 18px; padding-top: 4px; padding-bottom: 4px; overflow-wrap: anywhere; font-weight: 650; }
+.o-hoja td.cliente { width: 34%; min-width: 132px; white-space: normal; line-height: 18px; padding-top: 4px; padding-bottom: 4px; overflow-wrap: anywhere; font-weight: 650; }
 .o-hoja td.asesor { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
 .o-hoja tbody tr:hover { background: var(--card-int); }
 .o-hoja td[contenteditable] { cursor: text; }
 .o-hoja td[contenteditable]:focus { outline: 2px solid var(--oro-texto); outline-offset: -2px; border-radius: 8px; background: var(--card); color: var(--texto); }
 .o-hoja td.duda { background: var(--aviso); color: var(--on-aviso); }
+.o-hoja tfoot td { position: sticky; bottom: 0; z-index: 1; background: var(--alto); border-bottom: 0; height: 48px; font-weight: 750; }
+.o-total span { margin-left: 10px; color: var(--texto); font-weight: 500; font-size: 13px; }
 .o-hoja td.vacia { text-align: center; color: var(--texto-suave); height: 96px; }
 .o-estado { min-height: 30px; padding: 0 13px 0 9px; border-radius: var(--r-full); font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; background: var(--aviso); color: var(--on-aviso); transition: border-radius var(--esp-rapido), background var(--efe); }
 .o-estado::before { width: 16px; height: 16px; }

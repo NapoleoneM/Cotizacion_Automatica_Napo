@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import zipfile
+from decimal import Decimal
 from xml.etree import ElementTree
 
 import pytest
@@ -45,7 +46,7 @@ def prueba_libreoffice_lee_lo_mismo_que_la_hoja(equipo, tmp_path):
     assert len(hojas) == 2
     comparadas = 0
     for dia, filas in zip(("2026-12-14", HOY), (hojas[k] for k in sorted(hojas)), strict=True):
-        titulo, *datos = filas
+        titulo, *datos, total = filas
         assert titulo == ["Fecha", "Hora", "Orden", "Cliente", "Total bruto", "Descuento", "Subtotal", "Total neto",
                           "Estado", "Revisado por", "Revisado el", "Asesor"]  # fmt: skip
         en_la_hoja = jefa.hoja(dia)
@@ -61,6 +62,11 @@ def prueba_libreoffice_lee_lo_mismo_que_la_hoja(equipo, tmp_path):
             for k, (dice, debe) in enumerate(zip(fila, esperado, strict=True)):
                 assert (numero(dice) == numero(debe)) if 4 <= k <= 7 else dice == debe, (titulo[k], dice, debe)
                 comparadas += 1
+        assert total[0] == "Total del día" and total[2] == f"{len(datos)} órdenes"
+        for k, campo in enumerate(("bruto", "descuento", "subtotal", "neto"), start=4):
+            debe = sum(Decimal(o["campos"][campo] or 0) for o in en_la_hoja)
+            assert Decimal(str(numero(total[k]))) == debe, (campo, total[k], debe)
+        assert total[3] == ("Faltan valores en 1" if dia == "2026-12-14" else "")
     assert comparadas == 12 * 12
 
 

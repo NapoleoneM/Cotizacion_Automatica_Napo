@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import time
 import uuid
 from datetime import date
 from pathlib import Path
@@ -72,9 +73,10 @@ def servicio(calculadora, tmp_path):
     """Una base y un lector nuevos para cada prueba."""
     from core.ordenes.rutas import Servicio
 
-    with TestClient(calculadora.app):  # corre el arranque de verdad
+    with TestClient(calculadora.app) as arranque:  # corre el arranque de verdad
         nuevo = Servicio(tmp_path / "datos", tmp_path / "l.sock", calculadora._ip_cliente, segura=False)
         calculadora.app.state.ordenes = nuevo
+        nuevo.bucle = arranque.portal  # todos los navegadores en un solo bucle de eventos, como en el servidor
         calculadora._intentos.clear()
         yield nuevo
 
@@ -91,7 +93,7 @@ class Navegador:
 
     def __init__(self, app, servicio, nombre: str | None = None, rol: str = "asesor", pin: str | None = PIN) -> None:
         self.http = TestClient(app, base_url="http://calculadora.test", raise_server_exceptions=False)
-        self.servicio = servicio
+        self.servicio, self.http.portal = servicio, servicio.bucle
         if pin:
             assert self.http.post("/api/acceso", json={"pin": pin}).status_code == 200
         if nombre:
@@ -108,8 +110,24 @@ class Navegador:
     def post(self, ruta: str, cuerpo: dict, **mas):
         return self.http.post("/api/ordenes" + ruta, json=cuerpo, headers={**self.cabeceras, **mas})
 
+    def pedir_turno(self, datos: bytes = b"\x89PNG", tipo: str = "image/png", **mas):
+        return self.http.post("/api/ordenes/leer", content=datos, headers={**self.cabeceras, "Content-Type": tipo, **mas})
+
+    def mirar(self, turno: str, dia: str = HOY):
+        return self.get("/leer/" + turno, **{"X-Dia": dia})
+
     def leer(self, datos: bytes = b"\x89PNG", tipo: str = "image/png", dia: str = HOY, **mas):
-        return self.http.post("/api/ordenes/leer", content=datos, headers={**self.cabeceras, "Content-Type": tipo, "X-Dia": dia, **mas})
+        """Toma turno y espera, como la página. Devuelve la última respuesta."""
+        r = self.pedir_turno(datos, tipo, **mas)
+        if r.status_code != 202:
+            return r
+        turno, fin = r.json()["turno"], time.monotonic() + 20
+        while time.monotonic() < fin:
+            r = self.mirar(turno, dia)
+            if r.status_code != 200 or r.json()["listo"]:
+                return r
+            time.sleep(0.01)
+        raise TimeoutError("la captura nunca salió de la fila")
 
     def registrar(self, *ordenes: dict, dia: str = HOY, envio: str | None = None):
         return self.post("/registrar", {"dia": dia, "envio": envio or str(uuid.uuid4()), "ordenes": list(ordenes) or [leida()]})

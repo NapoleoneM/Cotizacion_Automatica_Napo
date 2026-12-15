@@ -24,7 +24,7 @@ from . import libro
 from .acceso import Acceso, EsJefa, NombreInvalido, Persona
 from .almacen import Almacen, Cambio, DiaLleno, Guardada, NoExiste, Repetida
 from .base import Base
-from .cliente_lector import CapturaRechazada, ClienteLector, LectorCaido, LectorOcupado
+from .cliente_lector import CapturaRechazada, ClienteLector, LectorCaido
 from .cuerpos import Activar, Anular, Borrar, CambiarEstado, Editar, Leida, NuevaLlave, Registrar
 from .dominio.dinero import leer_dinero
 from .dominio.dudas import leer_dudas
@@ -33,6 +33,7 @@ from .dominio.fechas import leer_fecha, leer_hora, nombre_libro
 from .dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Estado, Fila, Orden
 from .dominio.numero import es_numero
 from .dominio.validacion import Contexto, validar
+from .fila import DemasiadasSuyas, FilaDeCapturas, FilaLlena
 from .lectura.limites import MAX_BYTES, TIPOS
 from .tiempo import ahora, mes_por_borrar, primer_dia_guardado
 
@@ -55,7 +56,7 @@ class Servicio:
     def __init__(self, carpeta: Path, lector: Path, ip: Callable[[Request], str], segura: bool) -> None:
         base = Base(carpeta / "ordenes.sqlite3")
         self.acceso, self.almacen = Acceso(base), Almacen(base)
-        self.lector = ClienteLector(lector)
+        self.fila = FilaDeCapturas(ClienteLector(lector).leer)
         self.ip = ip
         self.segura = segura
         self.cookie = "__Host-ordenes" if segura else "ordenes_dev"
@@ -292,27 +293,48 @@ def _poner_cookie(respuesta: Response, s: Servicio, equipo: str | None) -> None:
     respuesta.set_cookie(s.cookie, equipo or "", max_age=VIDA_COOKIE, path="/", httponly=True, secure=s.segura, samesite="strict")
 
 
-@router.post("/leer")
+@router.post("/leer", status_code=202)
 async def leer(request: Request, s: Servicios, persona: Quien) -> dict:
-    """La captura llega como cuerpo directo y nunca como formulario: el formulario la escribiría en disco."""
-    dia = _dia(request.headers.get("x-dia", ""))
+    """Pone la captura en la fila y da un turno.
+
+    La imagen llega como cuerpo directo y nunca como formulario: el formulario la escribiría en disco."""
     if request.headers.get("content-type", "") not in TIPOS:
         raise Negado(415, "La captura debe ser una imagen PNG, JPG o WEBP.")
-    datos = await _recibir(request)
     try:
-        leido = await s.lector.leer(datos)
+        turno = s.fila.entrar(persona.id, await _recibir(request))
+    except DemasiadasSuyas:
+        raise Negado(409, "Ya tienes dos capturas en fila. Espera a que termine una.") from None
+    except FilaLlena:
+        raise Negado(503, "La fila está llena. Espera unos segundos y vuelve a intentar.") from None
+    return {"turno": turno.id, **s.fila.espera(turno)}
+
+
+@router.get("/leer/{turno_id}")
+async def mirar_turno(turno_id: str, request: Request, s: Servicios, persona: Quien) -> dict:
+    """Cuánto falta o, si ya se leyó, las órdenes. El resultado se entrega una vez y se borra."""
+    dia = _dia(request.headers.get("x-dia", ""))
+    turno = s.fila.mirar(persona.id, turno_id)
+    if turno is None:
+        raise Negado(404, "Esa captura ya no está en la fila. Vuelve a traerla.")
+    if not turno.listo:
+        return {"listo": False, **s.fila.espera(turno)}
+    try:
+        if turno.error:
+            raise turno.error
+        leido = turno.leido
         ordenes = [{**o.model_dump(), **_con_alertas(*_leida(o, dia))} for o in leido.ordenes]
     except CapturaRechazada as error:
         raise Negado(422, str(error)) from None
-    except LectorOcupado:
-        raise Negado(503, "Hay varias capturas en fila. Espera unos segundos y vuelve a intentar.") from None
     except (LectorCaido, ValorInvalido) as error:
         log.error("el lector no contestó bien: %s", type(error).__name__)
         raise Negado(503, "El lector se está reiniciando. Vuelve a intentar en unos segundos.") from None
-    finally:
-        del datos
     log.info("captura leída: %d órdenes (persona %d)", len(ordenes), persona.id)
-    return {"ancho": leido.ancho, "alto": leido.alto, "avisos": leido.avisos, "ordenes": ordenes}
+    return {"listo": True, "ancho": leido.ancho, "alto": leido.alto, "avisos": leido.avisos, "ordenes": ordenes}
+
+
+@router.post("/leer/{turno_id}/cancelar")
+async def cancelar_turno(turno_id: str, s: Servicios, persona: Quien) -> dict:
+    return {"ok": s.fila.salir(persona.id, turno_id)}
 
 
 async def _recibir(request: Request) -> bytes:

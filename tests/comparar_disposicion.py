@@ -59,8 +59,10 @@ def comparar(antes, despues):
         hojas = [(v, n) for v, n in zip(viejos, nuevos, strict=True) if v["hoja"]]
         for v, n in hojas:
             corrido = abs((v["x"] + v["w"] / 2) - (n["x"] + n["w"] / 2))
+            # Las pestañas se reparten el mismo ancho: con «Órdenes» son cinco y cada una es más angosta. Se les exige el
+            # mismo orden y el mismo renglón, abajo, pero no el mismo píxel.
             # Dentro de una fila que fluye (casilla, selector…) el ancho de la letra empuja a los de su derecha.
-            if corrido > CORRIMIENTO:
+            if corrido > CORRIMIENTO and v["zona"] != "pestanas":
                 fallas.append(f"{pantalla}: {n['quien']} «{n['texto'][:30]}» se corrió {corrido:.0f} px")
             if v["zona"] != n["zona"]:
                 fallas.append(f"{pantalla}: {n['quien']} cambió de zona")

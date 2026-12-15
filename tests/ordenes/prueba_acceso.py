@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from datetime import timedelta
 
 import pytest
@@ -167,9 +168,32 @@ def prueba_matriz_de_acceso(equipo, servicio, metodo, ruta, cuerpo, esperado, qu
 def prueba_matriz_para_leer_y_registrar(equipo, lector, servicio, quien, esperado):
     antes = volcado(servicio)
     assert equipo[quien].leer().status_code == esperado
+    r = equipo[quien].pedir_turno()
+    assert r.status_code == (202 if esperado == 200 else 401)
+    if esperado == 200:
+        assert equipo[quien].post(f"/leer/{r.json()['turno']}/cancelar", {}).json() == {"ok": True}
+        lector.recibido = lector.recibido[:1]
     assert len(lector.recibido) == (esperado == 200)  # sin permiso, la captura ni llega al lector
     assert volcado(servicio) == antes
     assert equipo[quien].registrar().status_code == esperado
+
+
+TURNOS = {("get", "/leer/{turno_id}"), ("post", "/leer/{turno_id}/cancelar")}
+
+
+def prueba_el_turno_de_otro_no_se_ve_ni_se_cancela(equipo, lector):
+    """Ni la jefa: una captura a medio leer es solo de quien la trajo."""
+    seguir = threading.Event()
+    lector.antes_de_contestar = lambda: seguir.wait(10)
+    turno = equipo["ana"].pedir_turno().json()["turno"]
+    for quien, estado in (("beto", 404), ("jefa", 404), ("sin_llave", 401), ("sin_pin", 401)):
+        assert equipo[quien].mirar(turno).status_code == estado
+        r = equipo[quien].post(f"/leer/{turno}/cancelar", {})
+        assert (r.status_code, r.json().get("ok")) in ((200, False), (401, None))
+    seguir.set()
+    while not (r := equipo["ana"].mirar(turno).json())["listo"]:
+        time.sleep(0.01)
+    assert len(r["ordenes"]) == 1
 
 
 def prueba_todas_las_rutas_estan_en_la_matriz():
@@ -177,7 +201,7 @@ def prueba_todas_las_rutas_estan_en_la_matriz():
 
     existen = {(next(iter(r.methods)).lower(), r.path.removeprefix(PREFIJO)) for r in router.routes}
     cubiertas = {(m, r.replace("{id}", "{orden_id}").replace(HOY, "{dia}").replace("2026-12", "{mes}")) for m, r, *_ in RUTAS}
-    assert existen == cubiertas | {("get", "/sesion"), ("post", "/activar"), ("post", "/leer"), ("post", "/registrar")}
+    assert existen == cubiertas | {("get", "/sesion"), ("post", "/activar"), ("post", "/leer"), ("post", "/registrar"), *TURNOS}
 
 
 def volcado(servicio) -> list[str]:

@@ -33,3 +33,4 @@ capturas/
 .pytest_cache/
 .hypothesis/
 .ruff_cache/
+.local/
