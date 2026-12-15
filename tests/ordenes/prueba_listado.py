@@ -190,8 +190,7 @@ def prueba_lee_la_forma_real_de_effi(nombre):
         assert [{c: getattr(o.orden, c) for c in CAMPOS} for o in lectura.ordenes] == [{c: v[c] for c in CAMPOS} for v in hoja.ordenes], (
             semilla
         )
-        esperadas = [{"sin_descuento"} if not v["descuento"] else set() for v in hoja.ordenes]
-        assert [{d.codigo for d in o.dudas} for o in lectura.ordenes] == esperadas, semilla
+        assert not any(o.dudas for o in lectura.ordenes), semilla  # sin descuento EFFI no lo muestra, y eso no es una duda
 
 
 def prueba_forma_real_recortada_o_con_trozos_perdidos_no_calla_errores():
@@ -209,6 +208,29 @@ def prueba_forma_real_recortada_o_con_trozos_perdidos_no_calla_errores():
         rayas = tuple(y - arriba for y in hoja.lineas if arriba < y < alto - abajo) if azar.random() < 0.6 else ()
         lectura = leer_listado(Vista(tuple(quedan), ancho, alto - arriba - abajo, rayas, tuple(perdidas)))
         assert callados(lectura, hoja.ordenes) == [], (semilla, arriba, abajo)
+
+
+def prueba_sin_descuento_solo_avisa_si_pudo_quedar_algo_por_fuera():
+    """El operador confirmó (2026-12-15) que EFFI no muestra Bruto ni Descuento cuando no hay descuento."""
+    vistas = 0
+    for semilla in range(40):
+        hoja = effi(semilla, 1)
+        orden = hoja.ordenes[0]
+        if orden["descuento"]:
+            continue
+        vistas += 1
+        entera = leer_listado(vista(hoja)).ordenes[0]
+        assert (entera.orden.bruto, entera.orden.descuento, entera.dudas) == (orden["subtotal"], 0, ())
+        # Con un renglón encima del subtotal, la fila no empieza ahí.
+        encima = Caja("Nota interna", 500, -14, 640, -2)
+        abajo = [Caja(c.texto, c.x0, c.y0 + 20, c.x1, c.y1 + 20) for c in (*cajas(hoja), encima)]
+        ancho, alto = hoja.imagen.size
+        leida = leer_listado(Vista(tuple(abajo), ancho, alto + 20, (1.0,), ())).ordenes[0]
+        assert "descuento" in {c for d in leida.dudas for c in d.campos}, semilla
+        # Y si la fila se corta abajo, avisa completa.
+        corta = leer_listado(Vista(tuple(c for c in cajas(hoja) if c.y1 < alto - 30), ancho, alto - 30, (), ())).ordenes
+        assert all("descuento" in {c for d in o.dudas for c in d.campos} for o in corta if o.orden.descuento is not None), semilla
+    assert vistas > 8
 
 
 def prueba_un_renglon_de_totales_perdido_no_se_toma_por_cero():
@@ -263,6 +285,20 @@ def prueba_letras_y_signos_raros_en_el_nombre_avisan():
         ]
         codigos = {d.codigo for d in leer_listado(vista(hoja, cambiadas)).ordenes[0].dudas}
         assert bool(codigos & {"cliente_raro", "cliente_mezclado"}) is raro, nombre
+
+
+@pytest.mark.parametrize(
+    ("debajo", "cierra"),
+    [("CC:", True), ("cc", True), ("C.C.", True), ("NIT:", True), ("TI:", True), ("TI", False), ("Tel:", False), ("Oc", False)],
+)
+def prueba_el_rotulo_del_documento_sin_numero_tambien_cierra_el_nombre(debajo, cierra):
+    hoja = effi(4, 1)
+    nombre = hoja.ordenes[0]["cliente"]
+    quedan = [Caja(debajo, c.x0, c.y0, c.x1, c.y1) if c.texto.startswith("CC ") else c for c in cajas(hoja)]
+    leida = leer_listado(vista(hoja, quedan)).ordenes[0]
+    assert ("cliente_solo" in {d.codigo for d in leida.dudas}) is not cierra
+    if cierra or debajo == "Tel:":
+        assert leida.orden.cliente == nombre  # «CC» no se pega al nombre
 
 
 def prueba_no_se_leen_las_columnas_que_sobran():

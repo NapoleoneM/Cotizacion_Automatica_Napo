@@ -147,3 +147,18 @@ def prueba_editar_no_arrastra_un_cuadre_viejo_cuando_se_puede_recalcular():
 
 def prueba_el_nombre_de_quien_opera_llega_hasta_ochenta_caracteres():
     assert nombre_operador("a" * 80) == "a" * 80 and nombre_operador("a" * 81) is None
+
+
+@pytest.mark.parametrize(
+    ("neto", "avisa"), [(D("107100.01"), False), (D("107100.02"), True), (D("107099.99"), False), (D("107099.98"), True)]
+)
+def prueba_con_los_impuestos_se_perdona_un_centavo_y_no_dos(neto, avisa):
+    assert ("cuadre_neto" in codigos(replace(BUENA, neto=neto), CTX)) is avisa
+
+
+def prueba_editar_no_repite_la_alerta_del_cuadre():
+    mala = nueva(replace(BUENA, neto=D("300000")), "Ana", CTX)
+    despues = editar(mala, "cliente", "Otro Nombre", Contexto(DIA))
+    assert [a.codigo for a in despues.alertas].count("cuadre_neto") == 1
+    otra = replace(mala, alertas=(*mala.alertas, Alerta("moneda", ("neto",), "vieja")))  # solo se arrastra la del cuadre
+    assert "moneda" not in {a.codigo for a in editar(otra, "cliente", "Otro Nombre", Contexto(DIA)).alertas}

@@ -166,6 +166,15 @@ async def prueba_sin_lector_se_les_dice_a_todos_de_una(b):
 
 
 @con_banco
+async def prueba_con_lecturas_muy_rapidas_la_espera_dice_un_segundo(b):
+    for i in range(40):
+        t = b.fila.entrar(i, b"x")
+        await b.soltar()  # el reloj no se mueve: cada lectura «tarda» cero
+        b.fila.mirar(i, t.id)
+    assert b.fila.espera(b.fila.entrar(1, b"x")) == {"antes": 0, "segundos": 1, "vuelve_en": 1}
+
+
+@con_banco
 async def prueba_la_espera_se_calcula_con_lo_que_tarda_de_verdad(b):
     for i in range(30):
         t = b.fila.entrar(i, b"x")

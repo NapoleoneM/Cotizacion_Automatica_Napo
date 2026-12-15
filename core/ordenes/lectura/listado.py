@@ -118,6 +118,9 @@ _ROTULOS_TOTALES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("otro", re.compile(r"(?:retencion(?:es)?|propina|pendiente)")),
 )
 _DOCUMENTO = re.compile(r"^(?:cc|nit|ce|ti|die|pspt|pp|pasaporte|rut|id|doc|documento)\b[ .:]*[a-z]{0,3}\d|^\d{5,}", re.I)
+# El rótulo sin número (un cliente sin documento, o una captura con el número tapado) también cierra el nombre.
+# «TI» o «ID» solos podrían ser parte de una razón social: esos necesitan los dos puntos.
+_ROTULO_SOLO = re.compile(r"^(?:(?:c\.?\s?c|nit)\W*|(?:c\.?\s?e|ti|pasaporte|pspt|pp|rut|id|doc|documento)\s*:\W*)$", re.I)
 _NO_ES_NOMBRE = re.compile(r"^(?:tel|cel|dir|email|correo|ciudad|calle|carrera|cra|cll|cl|kr|av|avenida|diagonal|transversal)\b", re.I)
 _TITULOS = {
     "cliente": re.compile(r"^(?:nombre )?clientes?$"),
@@ -346,7 +349,7 @@ def _leer_fila(vista: Vista, cajas: list[Caja], banda: _Banda, anclas: list[Caja
 
     _cliente(de("cliente"), hallazgos)
     _fecha_y_hora(de("fecha") or en_orden(cajas), hallazgos)
-    _totales(de("totales"), en_orden(cajas), hallazgos, anclas[0] if len(anclas) == 1 else None)
+    _totales(de("totales"), en_orden(cajas), hallazgos, anclas[0] if len(anclas) == 1 else None, entera=banda.segura and not banda.cortada)
     dudas = [*hallazgos.dudas, *_dudas_de_la_fila(vista, banda, columnas)]
     valores = dict(hallazgos.valores)
     impuestos = valores.pop("impuestos", None)
@@ -441,8 +444,9 @@ def _cliente(cajas: list[Caja], hallazgos: _Hallazgos) -> None:
     termina = False
     for caja in cajas:
         texto = re.sub(r"^\s*(?:cliente|nombre)\s*:\s*", "", caja.texto, flags=re.I)
-        if _DOCUMENTO.match(texto.strip()) or _NO_ES_NOMBRE.match(_plano(texto)) or texto.rstrip().endswith(":"):
-            termina = bool(_DOCUMENTO.match(texto.strip()))
+        documento = _DOCUMENTO.match(texto.strip()) or _ROTULO_SOLO.match(texto.strip())
+        if documento or _NO_ES_NOMBRE.match(_plano(texto)) or texto.rstrip().endswith(":"):
+            termina = bool(documento)
             break
         if any(c.isalpha() for c in texto):
             nombre.append(Caja(texto.strip(), caja.x0, caja.y0, caja.x1, caja.y1, caja.confianza))
@@ -535,10 +539,11 @@ def _rotulo_anterior(caja: Caja, cajas: list[Caja]) -> str:
     return cerca
 
 
-def _totales(columna: list[Caja], fila: list[Caja], hallazgos: _Hallazgos, ancla: Caja | None) -> None:
+def _totales(columna: list[Caja], fila: list[Caja], hallazgos: _Hallazgos, ancla: Caja | None, *, entera: bool) -> None:
     hallados = _totales_con_rotulo(columna or fila)
     if hallados:
-        hallados += _totales_omitidos(hallados, columna, hallazgos, ancla)
+        primer_renglon = entera and all(c.centro_y > hallados[0][2].y0 for c in fila)
+        hallados += _totales_omitidos(hallados, columna, hallazgos, ancla, entera=primer_renglon)
     else:
         hallados, seguros = _totales_por_orden(columna)
         if not seguros:
@@ -550,12 +555,13 @@ def _totales(columna: list[Caja], fila: list[Caja], hallazgos: _Hallazgos, ancla
 
 
 def _totales_omitidos(
-    hallados: list[tuple[str, Decimal | None, Caja]], columna: list[Caja], hallazgos: _Hallazgos, ancla: Caja | None
+    hallados: list[tuple[str, Decimal | None, Caja]], columna: list[Caja], hallazgos: _Hallazgos, ancla: Caja | None, *, entera: bool
 ) -> list[tuple[str, Decimal | None, Caja]]:
     """EFFI no muestra el renglón que vale cero: ni descuento (y entonces tampoco el bruto), ni impuestos.
 
     Solo se completa si se ve que no falta un renglón: el subtotal es el primero y va al lado del número de orden, o
-    los dos vecinos están pegados. Visto en 4 de 5 capturas reales; falta que el operador lo confirme, y por eso avisa.
+    los dos vecinos están pegados. Confirmado por el operador en sus capturas (2026-12-15). Solo avisa si la fila no se ve
+    entera o si hay algo escrito más arriba del subtotal: ahí sí pudo haber un descuento que no se ve.
     """
     por_campo = {campo: (valor, caja) for campo, valor, caja in hallados}
     omitidos: list[tuple[str, Decimal | None, Caja]] = []
@@ -565,7 +571,8 @@ def _totales_omitidos(
     primero = bool(columna) and lugar is columna[0] and ancla is not None and _mismo_renglon(lugar, ancla)
     if primero and "bruto" not in por_campo and "descuento" not in por_campo:
         omitidos += [("bruto", subtotal, lugar), ("descuento", Decimal(0), lugar)]
-        hallazgos.dudar("sin_descuento", "descuento")
+        if not entera:
+            hallazgos.dudar("sin_descuento", "descuento")
     if "impuestos" not in por_campo and "neto" in por_campo and _seguidos(lugar, por_campo["neto"][1]):
         omitidos.append(("impuestos", Decimal(0), lugar))
     if "descuento" not in por_campo and "bruto" in por_campo and _seguidos(por_campo["bruto"][1], lugar):

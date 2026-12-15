@@ -98,6 +98,15 @@ def prueba_el_equipo_sigue_activo_tras_reiniciar_y_caduca_sin_uso(llaves, reloj,
     assert llaves.quien(equipo) is None
 
 
+def prueba_la_jefa_solo_ve_contados_los_equipos_que_siguen_activos(llaves, reloj):
+    for _ in range(2):
+        llaves.activar(llaves.crear_llave("Ana", "asesor", "x")[1])
+        reloj.t += VIDA_SIN_USO - timedelta(days=1)
+    assert llaves.listar()[0]["equipos"] == 1  # el primero ya pasó de su plazo; el segundo no
+    reloj.t += timedelta(days=2)
+    assert llaves.listar()[0]["equipos"] == 0
+
+
 def prueba_anular_corta_en_el_acto_equipos_y_llaves(llaves):
     persona, una = llaves.crear_llave("Ana", "asesor", "x")
     _, equipo = llaves.activar(una)
