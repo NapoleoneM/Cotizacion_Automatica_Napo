@@ -184,11 +184,12 @@ def api_acceso(req: AccesoReq, request: Request):
 
     # Comparación en tiempo constante (evita filtrar el PIN por tiempos).
     # Se prueba primero el de la jefa: si acierta, la sesión lleva su rol.
-    enviado = req.pin.strip()
+    # En bytes: con una letra fuera de ASCII («ñ»), compare_digest sobre texto falla y la ruta daba error 500.
+    enviado = req.pin.strip().encode("utf-8", "surrogatepass")
     rol = ""
-    if PIN_JEFA and hmac.compare_digest(enviado, PIN_JEFA):
+    if PIN_JEFA and hmac.compare_digest(enviado, PIN_JEFA.encode()):
         rol = "jefa"
-    elif hmac.compare_digest(enviado, PIN):
+    elif hmac.compare_digest(enviado, PIN.encode()):
         rol = "asesor"
 
     if rol:
@@ -911,7 +912,7 @@ def api_torre_historial(request: Request, desde: str = "", hasta: str = ""):
     token = (request.headers.get("x-token") or "").strip()
     if not TOKEN_TORRE:
         return JSONResponse({"error": "Puente no configurado."}, status_code=503)
-    if not token or not hmac.compare_digest(token, TOKEN_TORRE):
+    if not token or not hmac.compare_digest(token.encode("utf-8", "surrogatepass"), TOKEN_TORRE.encode()):
         log.warning("Intento de acceso al puente con token inválido desde %s", _ip_cliente(request))
         return JSONResponse({"error": "No autorizado."}, status_code=401)
     if not (_FECHA_RE.match(desde or "") and _FECHA_RE.match(hasta or "")):
