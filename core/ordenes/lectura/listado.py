@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from decimal import ROUND_DOWN, Decimal
 from statistics import median
 
-from ..dominio.dinero import leer_dinero
+from ..dominio.dinero import cifras_decimales, leer_dinero
 from ..dominio.dudas import duda
 from ..dominio.fechas import leer_fecha, leer_hora
 from ..dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Moneda, Orden
@@ -224,9 +224,12 @@ def leer_listado(vista: Vista, releer: Releer | None = None) -> Lectura:
     anclas = [c for c in anclas if c in cuerpo]
     bandas = _bandas(vista, cuerpo, anclas, piso)
     columnas = _columnas(cuerpo, bandas, titulos, anclas)
+    signo = any("$" in c.texto for c in cuerpo)
     ordenes = [
-        _leer_fila(vista, [c for c in cuerpo if banda.tiene(c)], banda, [a for a in anclas if banda.tiene(a)], columnas) for banda in bandas
+        _leer_fila(vista, [c for c in cuerpo if banda.tiene(c)], banda, [a for a in anclas if banda.tiene(a)], columnas, signo)
+        for banda in bandas
     ]
+    ordenes, sueltas = _sin_pedazos(bandas, ordenes)
     if releer:
         ordenes = _segunda_lectura(ordenes, releer)
     avisos = []
@@ -234,7 +237,38 @@ def leer_listado(vista: Vista, releer: Releer | None = None) -> Lectura:
         avisos.append("No reconocí la columna del cliente: incluye el encabezado de la tabla en la captura.")
     if any(not b.segura for b in bandas):
         avisos.append("No vi dónde empieza y termina cada fila: compáralas completas con la captura.")
+    if sueltas:
+        avisos.append(_PEDAZOS[sueltas == 1])
     return Lectura(tuple(_lejanas(ordenes)), tuple(avisos))
+
+
+_PEDAZOS = {
+    True: "Una fila está tan cortada que no se puede leer. No se pasa a la hoja. Si esa orden falta, tómale una captura entera.",
+    False: "Unas filas están tan cortadas que no se pueden leer. No se pasan a la hoja. Si alguna falta, tómale una captura entera.",
+}
+
+
+def _sin_pedazos(bandas: list[_Banda], ordenes: list[OrdenLeida]) -> tuple[list[OrdenLeida], int]:
+    """Una fila cortada y sin número es el pedazo de una orden que sigue fuera de la captura, casi siempre la que quedó
+    arriba al bajar la página. Sin la hora ni un valor, no hay con qué reconocerla ni qué sumar: no se ofrece, y se avisa."""
+    quedan: list[OrdenLeida] = []
+    for banda, leida in zip(bandas, ordenes, strict=True):
+        if banda.cortada and leida.orden.numero is None:
+            leida = _sin_nombre_dudoso(leida)
+            if leida.orden.hora is None and not any(getattr(leida.orden, c) for c in CAMPOS_DINERO):
+                continue
+        quedan.append(leida)
+    return quedan, len(ordenes) - len(quedan)
+
+
+def _sin_nombre_dudoso(leida: OrdenLeida) -> OrdenLeida:
+    """En EFFI el nombre va en el renglón del número. Sin el número, y sin documento debajo, lo que se lee en esa celda
+    suele ser la ciudad o la dirección: queda vacío (la fila ya avisa que está cortada)."""
+    if not any(d.codigo == "cliente_solo" for d in leida.dudas):
+        return leida
+    trozos = {k: v for k, v in leida.trozos.items() if k != "cliente"}
+    dudas = tuple(d for d in leida.dudas if d.campos != ("cliente",))
+    return replace(leida, orden=replace(leida.orden, cliente=None), dudas=dudas, trozos=trozos)
 
 
 def _anclas(cajas: list[Caja]) -> list[Caja]:
@@ -399,7 +433,7 @@ def _algo_suelto_junto_al_numero(cajas: list[Caja], anclas: list[Caja], cliente:
     return any(_mismo_renglon(a, c) and a.centro_x < c.centro_x and c.x0 < a.x1 + a.alto for a in anclas for c in otras)
 
 
-def _leer_fila(vista: Vista, cajas: list[Caja], banda: _Banda, anclas: list[Caja], columnas: list[_Columna]) -> OrdenLeida:
+def _leer_fila(vista: Vista, cajas: list[Caja], banda: _Banda, anclas: list[Caja], columnas: list[_Columna], signo: bool) -> OrdenLeida:
     hallazgos = _Hallazgos(vista.ancho, vista.alto)
     for ancla in anclas:
         hallazgos.anotar("numero", leer_numero(ancla.texto), ancla)
@@ -412,7 +446,8 @@ def _leer_fila(vista: Vista, cajas: list[Caja], banda: _Banda, anclas: list[Caja
     if _algo_suelto_junto_al_numero(cajas, anclas, de("cliente")):
         hallazgos.dudar("cliente_partido", "cliente")
     _fecha_y_hora(de("fecha") or en_orden(cajas), hallazgos)
-    _totales(de("totales"), en_orden(cajas), hallazgos, anclas[0] if len(anclas) == 1 else None, entera=banda.segura and not banda.cortada)
+    ancla = anclas[0] if len(anclas) == 1 else None
+    _totales(de("totales"), en_orden(cajas), hallazgos, ancla, entera=banda.segura and not banda.cortada, signo=signo)
     dudas = [*hallazgos.dudas, *_dudas_de_la_fila(vista, banda, columnas)]
     valores = dict(hallazgos.valores)
     impuestos = valores.pop("impuestos", None)
@@ -472,6 +507,7 @@ _VALOR: dict[str, Callable[[str], object]] = {
     "fecha": leer_fecha,
     "hora": leer_hora,
     "cliente": lambda texto: "".join(_ortografia(texto).split()),
+    "neto": lambda texto: leer_dinero(_partir_rotulo(texto)[1] or texto),
 }
 
 
@@ -628,11 +664,14 @@ def _rotulo_anterior(caja: Caja, cajas: list[Caja]) -> str:
     return cerca
 
 
-def _totales(columna: list[Caja], fila: list[Caja], hallazgos: _Hallazgos, ancla: Caja | None, *, entera: bool) -> None:
+def _totales(columna: list[Caja], fila: list[Caja], hallazgos: _Hallazgos, ancla: Caja | None, *, entera: bool, signo: bool) -> None:
     hallados = _totales_con_rotulo(columna or fila)
     if hallados:
         primer_renglon = entera and all(c.centro_y > hallados[0][2].y0 for c in fila)
-        hallados += _totales_omitidos(hallados, columna, hallazgos, ancla, entera=primer_renglon)
+        omitidos = _totales_omitidos(hallados, columna, hallazgos, ancla, entera=primer_renglon)
+        hallados += omitidos
+        if {"bruto", "impuestos"} <= {campo for campo, _, _ in omitidos}:
+            _releer_el_neto(hallados, hallazgos)
     else:
         hallados, seguros = _totales_por_orden(columna)
         if not seguros:
@@ -642,6 +681,23 @@ def _totales(columna: list[Caja], fila: list[Caja], hallazgos: _Hallazgos, ancla
         if campo != "otro":
             hallazgos.anotar(campo, valor, caja)
     _revisar_borde(hallados, hallazgos)
+    if signo:
+        _sin_signo(hallados, hallazgos)
+
+
+def _sin_signo(hallados: list[tuple[str, Decimal | None, Caja]], hallazgos: _Hallazgos) -> None:
+    """EFFI pone «$» delante de cada valor. Si la captura lo muestra y a un valor le falta, pudo leerse como un dígito:
+    «$2.000.000» leído «52.000.000». Igual en el subtotal y el neto, la cuenta no lo nota."""
+    for campo, valor, caja in hallados:
+        if campo in CAMPOS_DINERO and valor and campo in hallazgos.valores and "$" not in caja.texto:
+            hallazgos.dudar("sin_signo", campo)
+
+
+def _releer_el_neto(hallados: list[tuple[str, Decimal | None, Caja]], hallazgos: _Hallazgos) -> None:
+    """Sin descuento ni impuestos, la única cuenta es subtotal = neto, y un error igual en los dos pasa: se lee dos veces."""
+    caja = next((c for campo, _, c in hallados if campo == "neto"), None)
+    if caja is not None:
+        hallazgos.trozos["neto"] = [caja]
 
 
 # Cada valor sale de otros dos: bruto − descuento = subtotal, y subtotal + impuestos = neto.
@@ -693,10 +749,11 @@ def _revisar_borde(hallados: list[tuple[str, Decimal | None, Caja]], hallazgos: 
 def _se_ve_el_comienzo(caja: Caja, completo: Decimal, alto: float) -> bool:
     if completo <= 0 or caja.x0 <= 1 or caja.y0 <= 0.5 or caja.y1 >= alto - 0.5:
         return False
-    visible = leer_dinero((_partir_rotulo(caja.texto)[1] or caja.texto).rstrip(" .,"))
+    escrito = (_partir_rotulo(caja.texto)[1] or caja.texto).rstrip(" .,")
+    visible = leer_dinero(escrito)
     if not visible:
         return False
-    cifras = -int(visible.normalize().as_tuple().exponent) if visible % 1 else 0
+    cifras = cifras_decimales(escrito) or 0  # «4.501.771,0» muestra un decimal aunque valga lo mismo que «4.501.771»
     return completo.quantize(Decimal(1).scaleb(-cifras), ROUND_DOWN) == visible
 
 

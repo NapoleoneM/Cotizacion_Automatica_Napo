@@ -276,16 +276,24 @@ def prueba_un_valor_pegado_al_borde_avisa_si_la_cuenta_no_lo_confirma(blanco, av
 
 @pytest.mark.parametrize("lineas", [True, False])
 def prueba_una_primera_fila_sin_su_numero_no_desaparece(lineas):
-    """El recorte le quitó el renglón de arriba, donde va el número: la fila entra igual, con alerta."""
+    """El recorte le quitó el renglón de arriba, donde va el número: la fila entra igual, con alerta. Si no le quedó ni la
+    hora ni un valor, no hay con qué reconocerla ni qué sumar: no se ofrece, y se avisa."""
+    con_algo = 0
     for semilla in range(30):
         hoja = effi(semilla, 3)
         ancho, alto = hoja.imagen.size
         corte = 30
         quedan = [Caja(c.texto, c.x0, c.y0 - corte, c.x1, c.y1 - corte) for c in cajas(hoja) if c.y0 >= corte]
         rayas = tuple(y - corte for y in hoja.lineas if y > corte) if lineas else ()
-        ordenes = leer_listado(Vista(tuple(quedan), ancho, alto - corte, rayas, ())).ordenes
-        assert len(ordenes) == 3 and ordenes[0].orden.numero is None and ordenes[0].dudas, semilla
-        assert [o.orden.numero for o in ordenes[1:]] == [v["numero"] for v in hoja.ordenes[1:]]
+        lectura = leer_listado(Vista(tuple(quedan), ancho, alto - corte, rayas, ()))
+        ordenes = lectura.ordenes
+        if len(ordenes) == 3:
+            assert ordenes[0].orden.numero is None and ordenes[0].dudas, semilla
+            con_algo += 1
+        else:
+            assert len(ordenes) == 2 and any("tan cortada" in a for a in lectura.avisos), semilla
+        assert [o.orden.numero for o in ordenes[-2:]] == [v["numero"] for v in hoja.ordenes[1:]]
+    assert con_algo >= 5  # 6 de 30: a las demás el corte les dejó el neto pegado al borde
 
 
 def prueba_el_texto_de_la_pagina_por_encima_no_es_una_fila():
@@ -560,3 +568,66 @@ def prueba_sin_linea_de_cierre_y_sin_el_neto_la_ultima_fila_esta_cortada():
         cortada = Vista(tuple(quedan), hoja.imagen.size[0], round(neto.y0 + 8), tuple(y for y in hoja.lineas if y < neto.y0), ())
         una, otra = leer_listado(cortada).ordenes
         assert ["fila_cortada" in {d.codigo for d in o.dudas} for o in (una, otra)] == [False, True], semilla
+
+
+def _sin_descuento_ni_impuestos(n: int = 1):
+    """Una captura cuya primera orden no tiene descuento ni impuestos: EFFI muestra solo el subtotal y el neto."""
+    return next(h for h in (effi(s, n) for s in range(200)) if not h.ordenes[0]["descuento"] and not h.ordenes[0]["impuestos"])
+
+
+def _de_la_primera(hoja, rotulos: tuple[str, ...]) -> list[Caja]:
+    return [c for c in cajas(hoja) if c.texto.startswith(rotulos) and c.y0 < hoja.lineas[1]]
+
+
+def prueba_un_signo_pesos_leido_como_cinco_avisa_aunque_cuadre():
+    """«$ 2.208.131» leído «52.208.131» en el subtotal y en el neto: la cuenta cuadra; solo la falta del signo lo delata."""
+    hoja = _sin_descuento_ni_impuestos(2)
+    malas = {c: Caja(c.texto.replace("$ ", "5"), c.x0, c.y0, c.x1, c.y1) for c in _de_la_primera(hoja, ("Subtotal", "Total neto"))}
+    leida = leer_listado(vista(hoja, [malas.get(c, c) for c in cajas(hoja)])).ordenes[0]
+    assert leida.orden.neto == leida.orden.subtotal > hoja.ordenes[0]["neto"]
+    assert {("sin_signo", ("subtotal",)), ("sin_signo", ("neto",))} <= {(d.codigo, d.campos) for d in leida.dudas}
+    assert not any(d.codigo == "sin_signo" for o in leer_listado(vista(hoja)).ordenes for d in o.dudas)
+
+
+def prueba_si_ningun_valor_trae_signo_no_se_avisa():
+    hoja = _sin_descuento_ni_impuestos(2)
+    sin = [Caja(c.texto.replace("$ ", ""), c.x0, c.y0, c.x1, c.y1) for c in cajas(hoja)]
+    assert not any(d.codigo == "sin_signo" for o in leer_listado(vista(hoja, sin)).ordenes for d in o.dudas)
+
+
+def prueba_sin_descuento_ni_impuestos_el_neto_se_lee_dos_veces():
+    """Ahí la única cuenta es subtotal = neto, y un error igual en los dos pasaría: la segunda lectura lo delata."""
+
+    def otra(trozos):
+        return [c.texto[:-1] + "7" if c.texto.startswith("Total neto") and not c.texto.endswith("7") else c.texto for c in trozos]
+
+    hoja = _sin_descuento_ni_impuestos()
+    assert ("dos_lecturas", ("neto",)) in {(d.codigo, d.campos) for d in leer_listado(vista(hoja), otra).ordenes[0].dudas}
+    assert not leer_listado(vista(hoja), lambda trozos: [c.texto for c in trozos]).ordenes[0].dudas
+    assert "neto" not in leer_listado(vista(_con_descuento())).ordenes[0].trozos  # con descuento, la cuenta basta
+
+
+def prueba_un_cero_decimal_visible_cuenta_como_decimal():
+    """«7.048.641,0» pegado al borde no es el comienzo de 7.048.641,60: se ve un decimal, y es 0, no 6."""
+    hoja = next(h for h in (effi(s, 1) for s in range(200)) if int(h.ordenes[0]["neto"] * 10) % 10)  # el primer decimal no es 0
+    (ancho, alto), neto = hoja.imagen.size, hoja.ordenes[0]["neto"]
+    entero, decimal = f"{int(neto):,}".replace(",", "."), str(neto)[-2]
+    for visible, queda in ((f"{entero},{decimal}", neto), (f"{entero},0", None)):
+        neto_caja = next(c for c in cajas(hoja) if c.texto.startswith("Total neto"))
+        pegada = Caja(f"Total neto: $ {visible}", neto_caja.x0, neto_caja.y0, ancho - 1, neto_caja.y1)
+        pegadas = [pegada if c == neto_caja else c for c in cajas(hoja)]
+        leida = leer_listado(Vista(tuple(pegadas), ancho, alto, tuple(hoja.lineas), ())).ordenes[0]
+        assert leida.orden.neto == queda, visible
+        assert ("cortado" in {d.codigo for d in leida.dudas}) is (queda is None)
+
+
+def prueba_un_pedazo_sin_numero_no_toma_la_ciudad_por_cliente():
+    """Cortada arriba, en la celda del cliente queda la ciudad: el nombre queda vacío, con la alerta de la fila cortada."""
+    hoja = next(h for h in (effi(s, 2) for s in range(200)) if h.ordenes[0]["descuento"] and h.ordenes[0]["neto"])
+    ancho, alto = hoja.imagen.size
+    corte = next(c.y1 for c in cajas(hoja) if c.texto.startswith("Tel:")) + 1
+    quedan = [Caja(c.texto, c.x0, c.y0 - corte, c.x1, c.y1 - corte) for c in cajas(hoja) if c.y0 >= corte]
+    lectura = leer_listado(Vista(tuple(quedan), ancho, alto - corte, tuple(y - corte for y in hoja.lineas if y > corte), ()))
+    primera = lectura.ordenes[0]
+    assert (primera.orden.numero, primera.orden.cliente, primera.orden.neto) == (None, None, hoja.ordenes[0]["neto"])
+    assert "cliente" not in primera.trozos and "fila_cortada" in {d.codigo for d in primera.dudas}

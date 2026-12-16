@@ -440,14 +440,16 @@ def prueba_una_fila_sin_numero_no_se_duplica_al_repetir_la_captura(ana, jefa):
     assert ana.registrar(otra).json()["resultado"][0]["que"] == "nueva"  # otra hora: es otra orden
     assert ana.registrar(cortada, dia="2026-12-14").json()["resultado"][0]["que"] == "nueva"  # otro día también
     assert jefa.registrar(cortada).json()["resultado"][0]["que"] == "nueva"  # y lo de otra persona no se toca ni se cuenta
-    # Solo con los valores no se sabe si es la misma: entran las dos. Y las de un mismo envío son filas distintas.
-    solo_valores = leida(None, fecha=None, hora=None, cliente=None)
-    assert [ana.registrar(solo_valores).json()["resultado"][0]["que"] for _ in range(2)] == ["nueva", "nueva"]
+    # Sin hora, la reconoce un valor igual si nada se contradice: el pedazo de abajo de una fila cortada.
+    solo_valores = leida(None, fecha=None, hora=None, cliente=None, bruto="555000", descuento="0", subtotal="555000", neto="555000")
+    solo_valores["impuestos"] = "0"
+    assert [ana.registrar(solo_valores).json()["resultado"][0]["que"] for _ in range(2)] == ["nueva", "parecida"]
     # Le escribieron el número en la hoja y vuelven a pasar la misma captura: sigue siendo la misma orden.
     mia = next(o for o in ana.hoja() if o["campos"]["hora"] == "10:20:30")
     assert ana.post(f"/{mia['id']}/editar", {"campo": "numero", "valor": "ORA-123456", "version": mia["version"]}).status_code == 200
     assert ana.registrar(cortada).json()["resultado"][0]["que"] == "parecida"
-    gemela = leida(None, hora="08:00:00")
+    # Las de un mismo envío son filas distintas: no se comparan entre sí.
+    gemela = leida(None, hora="08:00:00", neto="777000")
     assert [r["que"] for r in ana.registrar(gemela, gemela).json()["resultado"]] == ["nueva", "nueva"]
 
 

@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from .cajas import Caja, unir_intervalos
-from .limites import FORMATOS, LADO_MAXIMO, LADO_MINIMO, MAX_BYTES, MAX_PUNTOS
+from .limites import ANCHO_MAXIMO, FORMATOS, LADO_MAXIMO, LADO_MINIMO, MAX_BYTES, MAX_PUNTOS
 
 
 class ImagenInvalida(ValueError):
@@ -26,7 +26,7 @@ def abrir(datos: bytes) -> np.ndarray:
         with Image.open(io.BytesIO(datos), formats=FORMATOS) as foto:
             ancho, alto = foto.size
             # Se mira el tamaño antes de descomprimir: un archivo chico puede ocupar gigas al abrirse.
-            if ancho * alto > MAX_PUNTOS or max(ancho, alto) > LADO_MAXIMO:
+            if ancho * alto > MAX_PUNTOS or max(ancho, alto) > LADO_MAXIMO or ancho > ANCHO_MAXIMO:
                 raise ImagenInvalida("La captura es demasiado grande. Recorta solo el listado")
             if min(ancho, alto) < LADO_MINIMO:
                 raise ImagenInvalida("La captura es demasiado pequeña")

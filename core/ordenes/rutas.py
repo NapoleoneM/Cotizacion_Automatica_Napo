@@ -31,6 +31,7 @@ from .dominio.dinero import leer_dinero
 from .dominio.dudas import leer_dudas
 from .dominio.estados import FaltaConfirmar, devolver, editar, nueva, revisar
 from .dominio.fechas import leer_fecha, leer_hora, nombre_libro
+from .dominio.misma import numeros_repetidos
 from .dominio.modelos import CAMPOS, CAMPOS_DINERO, Alerta, Estado, Fila, Moneda, Orden
 from .dominio.moneda import moneda_de
 from .dominio.numero import es_numero
@@ -201,6 +202,15 @@ def _mal_escrito(campo: str) -> Negado:
     return Negado(422, _COMO_ES.get(campo, "Escribe un valor positivo, así: 1.234.567,89"), campo=campo)
 
 
+_NUMERO_DOBLE = Alerta("numero_doble", ("numero",), "Orden: otra fila de esta captura trae el mismo número; corrige el que esté mal")
+
+
+def _todas_con_alertas(leidas: list[tuple[Orden, Contexto, tuple[Alerta, ...]]]) -> list[dict]:
+    """Cada fila con sus alertas. Un número repetido en la misma captura se marca en las dos: una de ellas está mal."""
+    dobles = numeros_repetidos(orden for orden, _, _ in leidas)
+    return [_con_alertas(o, c, (*d, _NUMERO_DOBLE) if o.numero in dobles else d) for o, c, d in leidas]
+
+
 def _con_alertas(orden: Orden, contexto: Contexto, dudas: tuple[Alerta, ...]) -> dict:
     return {"campos": _campos(orden), "dolares": moneda_de(orden) is Moneda.USD, "alertas": _alertas((*dudas, *validar(orden, contexto)))}
 
@@ -343,7 +353,8 @@ async def mirar_turno(turno_id: str, request: Request, s: Servicios, persona: Qu
         if turno.error:
             raise turno.error
         leido = turno.leido
-        ordenes = [{**o.model_dump(), **_con_alertas(*_leida(o, dia, _lo_que_sirva))} for o in leido.ordenes]
+        vistas = _todas_con_alertas([_leida(o, dia, _lo_que_sirva) for o in leido.ordenes])
+        ordenes = [{**o.model_dump(), **v} for o, v in zip(leido.ordenes, vistas, strict=True)]
     except CapturaRechazada as error:
         raise Negado(422, str(error)) from None
     except LectorCaido as error:
@@ -378,13 +389,16 @@ async def _recibir(request: Request) -> bytes:
 @router.post("/validar")
 def revalidar(cuerpo: Registrar, persona: Quien) -> dict:
     """Las alertas de lo leído después de corregirlo, antes de pasarlo a la hoja. No guarda nada."""
-    return {"ordenes": [_con_alertas(*o) for o in _leidas(cuerpo.ordenes, _dia(cuerpo.dia))]}
+    return {"ordenes": _todas_con_alertas(_leidas(cuerpo.ordenes, _dia(cuerpo.dia)))}
 
 
 @router.post("/registrar")
 def registrar(cuerpo: Registrar, s: Servicios, persona: Quien) -> dict:
     dia = _dia(cuerpo.dia)
-    filas = [nueva(orden, persona.nombre, contexto, dudas) for orden, contexto, dudas in _leidas(cuerpo.ordenes, dia)]
+    leidas = _leidas(cuerpo.ordenes, dia)
+    if numeros_repetidos(orden for orden, _, _ in leidas):
+        raise Negado(409, "Dos filas traen el mismo número de orden. Corrige el que esté mal y vuelve a pasarlas.")
+    filas = [(nueva(orden, persona.nombre, contexto, dudas), contexto) for orden, contexto, dudas in leidas]
     try:
         return {"resultado": s.almacen.registrar(persona, dia, filas, cuerpo.envio)}
     except DiaLleno:

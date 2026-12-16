@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from .acceso import VIDA_SIN_USO, Persona, anotar
 from .base import Base
+from .dominio.dudas import duda
+from .dominio.misma import compatibles, confirmar, es_otra, juntar, se_reconocen
 from .dominio.modelos import CAMPOS_DINERO, Alerta, Estado, Fila, Moneda, Orden
+from .dominio.validacion import Contexto
 from .tiempo import ahora, primer_dia_guardado
 
 TOPE_POR_DIA = 1000  # por persona; muy por encima de un día real
@@ -49,42 +52,41 @@ class Guardada:
     fila: Fila  # fila.operador es el nombre del asesor
 
 
+@dataclass(slots=True)
+class _Tanda:
+    """Lo que dura un «Pasar a la hoja»."""
+
+    persona: Persona
+    dia: date
+    t: datetime
+    ultima: int  # las filas de esta tanda van después: entre ellas no se comparan, son órdenes distintas
+    usadas: set[int] = field(default_factory=set)  # cada guardada responde por una sola fila de la captura
+
+
 class Almacen:
     def __init__(self, base: Base, reloj=ahora) -> None:
         self._base, self._reloj = base, reloj
 
     # ---------- escribir
 
-    def registrar(self, persona: Persona, dia: date, filas: Sequence[Fila], envio: str) -> list[dict]:
-        """Guarda las órdenes leídas. Repetir el mismo envío (doble clic, reintento) devuelve lo mismo y no duplica."""
+    def registrar(self, persona: Persona, dia: date, leidas: Sequence[tuple[Fila, Contexto]], envio: str) -> list[dict]:
+        """Guarda las órdenes leídas. Repetir el mismo envío (doble clic, reintento) devuelve lo mismo y no duplica.
+
+        Cada fila llega con su contexto: hace falta para validar una orden que se completa con lo que trae."""
         t = self._reloj()
         with self._base.escritura() as cx:
             previo = cx.execute("SELECT resultado FROM envios WHERE id = ? AND persona_id = ?", (envio, persona.id)).fetchone()
             if previo:
                 return json.loads(previo["resultado"])
             (hay,) = cx.execute("SELECT count(*) FROM ordenes WHERE dia = ? AND persona_id = ?", (dia.isoformat(), persona.id)).fetchone()
-            if hay + len(filas) > TOPE_POR_DIA:
+            if hay + len(leidas) > TOPE_POR_DIA:
                 raise DiaLleno
             (ultima,) = cx.execute("SELECT ifnull(max(id), 0) FROM ordenes").fetchone()  # las de este envío van después
-            resultado = [self._insertar(cx, persona, dia, fila, t, ultima) for fila in filas]
+            tanda = _Tanda(persona, dia, t, ultima)
+            resultado = [_insertar(cx, tanda, fila, contexto) for fila, contexto in leidas]
             cx.execute("INSERT INTO envios VALUES (?, ?, ?, ?)", (envio, persona.id, t.isoformat(), json.dumps(resultado)))
-            anotar(cx, t, persona.nombre, "registradas", f"{sum(r['que'] == 'nueva' for r in resultado)} de {len(resultado)}")
+            anotar(cx, t, persona.nombre, "registradas", _cuantas(resultado))
         return resultado
-
-    def _insertar(self, cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila, t: datetime, ultima: int) -> dict:
-        numero = fila.orden.numero
-        if numero:
-            otra = cx.execute("SELECT persona_id, dia FROM ordenes WHERE numero = ?", (numero,)).fetchone()
-            if otra:
-                mia = persona.es_jefa or otra["persona_id"] == persona.id
-                return {"que": "repetida", "dia": otra["dia"] if mia else None}
-        elif _hay_una_parecida(cx, persona, dia, fila, ultima):
-            return {"que": "parecida", "dia": dia.isoformat()}
-        columnas = _a_columnas(fila)
-        nombres = ("persona_id", "dia", *columnas, "creada_el", "cambiada_el")
-        valores = (persona.id, dia.isoformat(), *columnas.values(), t.isoformat(), t.isoformat())
-        cursor = cx.execute(f"INSERT INTO ordenes ({', '.join(nombres)}) VALUES ({', '.join('?' * len(nombres))})", valores)
-        return {"que": "nueva", "id": cursor.lastrowid}
 
     def cambiar(self, persona: Persona, orden_id: int, version: int, como: Callable[[Guardada], Fila], accion: str) -> Guardada:
         """Lee, aplica la regla y guarda, todo en el mismo turno de escritura. La versión evita pisar lo de otro."""
@@ -169,19 +171,85 @@ class Almacen:
 _LEER = "SELECT o.*, p.nombre AS asesor FROM ordenes o JOIN personas p ON p.id = o.persona_id WHERE (? OR o.persona_id = ?)"
 
 
-def _hay_una_parecida(cx: sqlite3.Connection, persona: Persona, dia: date, fila: Fila, ultima: int) -> bool:
-    """Una fila cortada llega sin número. Si la misma captura se pasa otra vez, no se suma dos veces, aunque a la primera
-    ya le hayan escrito el número.
+def _insertar(cx: sqlite3.Connection, tanda: _Tanda, fila: Fila, contexto: Contexto) -> dict:
+    """Nueva, repetida, completada (le faltaban datos y esta fila los trae), parecida (ya está y no agrega nada) o
+    choque (su número ya es de otra orden: entra sin número y con alerta)."""
+    choque = False
+    if fila.orden.numero and (otra := _con_numero(cx, fila.orden.numero)):
+        if not es_otra(otra.fila.orden, fila.orden):
+            return _ya_estaba(cx, tanda, otra, fila, contexto)
+        fila, choque = _sin_numero(fila), True
+    companeras = _companeras(cx, tanda, fila.orden)
+    for guardada in companeras:
+        if (junta := juntar(guardada.fila, fila, contexto)) is not None:
+            _reescribir(cx, tanda, guardada, junta)
+            return {"que": "completada", "id": guardada.id}
+    if companeras:
+        _confirmar(cx, tanda, companeras[0], fila)
+        return {"que": "parecida", "dia": tanda.dia.isoformat()}
+    return {"que": "choque" if choque else "nueva", "id": _guardar(cx, tanda, fila)}
 
-    Es la misma si coinciden todos estos datos y entre ellos está la hora, o la fecha con el cliente: solo con los
-    valores podrían ser dos órdenes distintas. Las del mismo envío no se comparan entre sí: son filas distintas."""
-    nuevos = _a_columnas(fila)
-    datos = {c: nuevos[c] for c in ("fecha", "hora", "cliente", "subtotal", "neto")}
-    if datos["neto"] is None or not (datos["hora"] or (datos["fecha"] and datos["cliente"])):
-        return False
-    iguales = " AND ".join(f"{c} IS ?" for c in datos)
-    buscar = f"SELECT 1 FROM ordenes WHERE id <= ? AND persona_id = ? AND dia = ? AND {iguales}"
-    return cx.execute(buscar, (ultima, persona.id, dia.isoformat(), *datos.values())).fetchone() is not None
+
+def _ya_estaba(cx: sqlite3.Connection, tanda: _Tanda, otra: Guardada, fila: Fila, contexto: Contexto) -> dict:
+    tanda.usadas.add(otra.id)
+    if otra.persona_id == tanda.persona.id and otra.dia == tanda.dia:  # lo de otra persona u otro día no se toca
+        if (junta := juntar(otra.fila, fila, contexto)) is not None:
+            _reescribir(cx, tanda, otra, junta)
+            return {"que": "completada", "id": otra.id}
+        _confirmar(cx, tanda, otra, fila)
+    mia = tanda.persona.es_jefa or otra.persona_id == tanda.persona.id
+    return {"que": "repetida", "dia": otra.dia.isoformat() if mia else None}
+
+
+def _confirmar(cx: sqlite3.Connection, tanda: _Tanda, guardada: Guardada, fila: Fila) -> None:
+    tanda.usadas.add(guardada.id)
+    if (firme := confirmar(guardada.fila, fila)) is not None:
+        _reescribir(cx, tanda, guardada, firme)
+
+
+def _sin_numero(fila: Fila) -> Fila:
+    return replace(fila, orden=replace(fila.orden, numero=None), alertas=(duda("numero_ocupado", ("numero",)), *fila.alertas))
+
+
+def _con_numero(cx: sqlite3.Connection, numero: str) -> Guardada | None:
+    f = cx.execute(f"{_LEER} AND o.numero = ?", (True, 0, numero)).fetchone()
+    return None if f is None else _a_guardada(f)
+
+
+def _companeras(cx: sqlite3.Connection, tanda: _Tanda, orden: Orden) -> list[Guardada]:
+    """Las de esta persona y este día, de pases anteriores, que pueden ser esta misma orden. Si la leída trae número,
+    solo las que no lo tienen: con número ya se buscó."""
+    sin_numero = " AND o.numero IS NULL" if orden.numero else ""
+    filas = cx.execute(
+        f"{_LEER} AND o.persona_id = ? AND o.dia = ? AND o.id <= ?{sin_numero} ORDER BY o.id",
+        (False, tanda.persona.id, tanda.persona.id, tanda.dia.isoformat(), tanda.ultima),
+    ).fetchall()
+    guardadas = [_a_guardada(f) for f in filas]
+    return [g for g in guardadas if g.id not in tanda.usadas and compatibles(g.fila.orden, orden) and se_reconocen(g.fila.orden, orden)]
+
+
+def _reescribir(cx: sqlite3.Connection, tanda: _Tanda, guardada: Guardada, fila: Fila) -> None:
+    tanda.usadas.add(guardada.id)
+    columnas = _a_columnas(fila)
+    cx.execute(
+        f"UPDATE ordenes SET {', '.join(f'{c} = ?' for c in columnas)}, version = version + 1, cambiada_el = ? WHERE id = ?",
+        (*columnas.values(), tanda.t.isoformat(), guardada.id),
+    )
+
+
+def _guardar(cx: sqlite3.Connection, tanda: _Tanda, fila: Fila) -> int:
+    columnas = _a_columnas(fila)
+    nombres = ("persona_id", "dia", *columnas, "creada_el", "cambiada_el")
+    valores = (tanda.persona.id, tanda.dia.isoformat(), *columnas.values(), tanda.t.isoformat(), tanda.t.isoformat())
+    cursor = cx.execute(f"INSERT INTO ordenes ({', '.join(nombres)}) VALUES ({', '.join('?' * len(nombres))})", valores)
+    return cursor.lastrowid
+
+
+def _cuantas(resultado: list[dict]) -> str:
+    """Para la bitácora: cuántas entraron de cuántas, y cuántas completaron una que ya estaba."""
+    entraron = sum(r["que"] in ("nueva", "choque") for r in resultado)
+    completadas = sum(r["que"] == "completada" for r in resultado)
+    return f"{entraron} de {len(resultado)}" + (f", {completadas} completadas" if completadas else "")
 
 
 def _visibles(persona: Persona) -> tuple[bool, int]:

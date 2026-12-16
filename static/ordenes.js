@@ -312,15 +312,19 @@
       lista.inert = true;        // lo que se escriba mientras se registra ya no alcanzaría a entrar
       try {
         const { resultado } = await pedir("/registrar", { json: paraEnviar(L) });
-        nuevas = resultado.filter(r => r.que === "nueva").length; const parecidas = resultado.filter(r => r.que === "parecida").length, ya = resultado.filter(r => r.que === "repetida"), mias = ya.filter(r => r.dia), ajenas = ya.length - mias.length;
+        const cuantas = que => resultado.filter(r => r.que === que).length;
+        const choques = cuantas("choque"), completadas = cuantas("completada"), parecidas = cuantas("parecida"), ya = resultado.filter(r => r.que === "repetida"), mias = ya.filter(r => r.dia), ajenas = ya.length - mias.length;
+        nuevas = cuantas("nueva") + choques;
         soltarLectura(); moneda = "ambas"; if (filtro === "revisadas") filtro = "todas";      // que lo recién pasado se vea
         const partes = [];
         if (mias.length) partes.push(`${mias.length === 1 ? "1 ya estaba" : mias.length + " ya estaban"} en la hoja (${[...new Set(mias.map(r => diaLargo(r.dia)))].join(", ")})`);
         if (ajenas) partes.push(`${ajenas === 1 ? "1 ya la registró" : ajenas + " ya las registró"} otra persona`);
         const dobles = partes.length ? ` ${partes.join(" y ")}: no se ${ya.length === 1 ? "duplicó" : "duplicaron"}.` : "";
-        const casi = parecidas ? ` ${parecidas === 1 ? "1 sin número es igual a una que ya está en la hoja y no se agregó. Si es otra orden, vuelve a leerla y escríbele el número." : `${parecidas} sin número son iguales a otras que ya están en la hoja y no se agregaron. Si son otras órdenes, vuelve a leerlas y escríbeles el número.`}` : "";
+        const casi = parecidas ? ` ${parecidas === 1 ? "1 sin número coincide con una que ya está en la hoja y no se agregó. Si es otra orden, vuelve a leerla y escríbele el número." : `${parecidas} sin número coinciden con otras que ya están en la hoja y no se agregaron. Si son otras órdenes, vuelve a leerlas y escríbeles el número.`}` : "";
+        const completo = completadas ? ` ${completadas === 1 ? "1 completó una orden que estaba cortada en la hoja." : `${completadas} completaron órdenes que estaban cortadas en la hoja.`}` : "";
+        const ocupado = choques ? ` ${choques === 1 ? "1 trae un número que ya es de otra orden: entró sin número. Escríbele el correcto en la hoja." : `${choques} traen números que ya son de otras órdenes: entraron sin número. Escríbeles el correcto en la hoja.`}` : "";
         const entro = nuevas ? `${nuevas === 1 ? "Entró" : "Entraron"} ${ordenes(nuevas)}` : "No entró ninguna orden nueva";
-        nota = dobles || casi ? { texto: `${entro}.${dobles}${casi}`, bien: true } : null;
+        nota = dobles || casi || completo || ocupado ? { texto: `${entro}.${completo}${dobles}${casi}${ocupado}`, bien: !choques } : null;
         if (!nota) avisar(`${ordenes(nuevas)} en la hoja. La captura se borró`);
       } catch (e) { lista.inert = false; if (e.estado !== 401) avisar(e.message); return; }
       await abrirDia(d);
