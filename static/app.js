@@ -493,10 +493,14 @@ function adaptarColor(bg, fg, oscuro) {
 
 // Parte el texto de una celda en líneas que caben a lo ancho y, si aun así no
 // caben a lo alto, baja el tamaño de letra (hasta 8px) antes de recortar.
-function ajustarTexto(ctx, c, fuente, ancho, alto) {
-  const peso = c.bold ? "bold " : "";
+// `k` pasa de "px de la tabla" a píxeles de la pantalla: ancho y alto llegan ya
+// en píxeles de la pantalla, y el tamaño que devuelve sigue en px de la tabla.
+function ajustarTexto(ctx, c, fuente, ancho, alto, k) {
+  // A 500 y no a 400: en el lienzo no hay suavizado de subpíxel y Figtree
+  // regular se ve gris y delgada en las cifras chicas.
+  const peso = c.bold ? "700 " : "500 ";
   for (let tam = Math.max(9, c.tam || 10); ; tam--) {
-    ctx.font = `${peso}${tam}px ${fuente}`;
+    ctx.font = `${peso}${(tam * k).toFixed(2)}px ${fuente}`;
     const lineas = [];
     let linea = "";
     for (const palabra of c.texto.split(/\s+/)) {
@@ -506,7 +510,7 @@ function ajustarTexto(ctx, c, fuente, ancho, alto) {
       } else { linea = prueba; }
     }
     if (linea) lineas.push(linea);
-    if (tam <= 8 || lineas.length * tam * 1.2 <= alto) return [lineas, tam];
+    if (tam <= 8 || lineas.length * tam * k * 1.2 <= alto) return [lineas, tam];
   }
 }
 
@@ -520,6 +524,9 @@ const MARGEN_TABLA = 8, SEPARACION_TABLA = 24;
 // Por debajo de esta escala la letra deja de leerse: en pantallas muy angostas
 // (celular) se prefiere una barra horizontal a una tabla ilegible.
 const ESCALA_MIN_TABLA = 0.75;
+// Con espacio de sobra la tabla se agranda: la letra de la hoja es de 10 px y
+// así llega a 13, como el resto de la calculadora. Más allá ya estorba.
+const ESCALA_MAX_TABLA = 1.3;
 
 function acomodarBloques(bloques, anchoDisponible) {
   const tam = bloques.map(b => ({
@@ -528,7 +535,7 @@ function acomodarBloques(bloques, anchoDisponible) {
   }));
   const anchoBloqueMax = Math.max(...tam.map(t => t.w));
   const escala = Math.max(ESCALA_MIN_TABLA,
-    Math.min(1, anchoDisponible / (anchoBloqueMax + 2 * MARGEN_TABLA)));
+    Math.min(ESCALA_MAX_TABLA, anchoDisponible / (anchoBloqueMax + 2 * MARGEN_TABLA)));
   const anchoFila = Math.max(anchoBloqueMax, anchoDisponible / escala - 2 * MARGEN_TABLA);
 
   let x = 0, y = 0, altoFila = 0, anchoUsado = 0;
@@ -560,11 +567,16 @@ function dibujarTabla(bloques) {
   const anchoCss = Math.floor(ancho * escala), altoCss = Math.ceil(alto * escala);
   cv.width = Math.round(anchoCss * dpr); cv.height = Math.round(altoCss * dpr);
   cv.style.width = anchoCss + "px"; cv.style.height = altoCss + "px";
-  // Todo se dibuja en "px de la tabla" y el escalado lo hace el lienzo: la
-  // letra y las líneas salen nítidas a cualquier tamaño.
-  ctx.setTransform(dpr * escala, 0, 0, dpr * escala, 0, 0);
+  // Se dibuja directo en píxeles de la pantalla, con cada borde de celda
+  // redondeado a un píxel entero. Antes el lienzo escalaba todo (p. ej. ×0,88
+  // y ×1,25 del zoom de Windows) y cada línea de 1 px caía entre dos píxeles:
+  // salía gris, gruesa y borrosa, y la letra también.
+  const k = cv.width / ancho;
+  const px = v => Math.round(v * k);
+  const linea = Math.max(1, Math.round(dpr));
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = oscuro ? "#1b1a18" : "#ffffff";
-  ctx.fillRect(0, 0, ancho, alto);
+  ctx.fillRect(0, 0, cv.width, cv.height);
   ctx.textBaseline = "middle";
 
   const fuente = getComputedStyle(document.body).fontFamily;
@@ -575,24 +587,26 @@ function dibujarTabla(bloques) {
     const ys = [b.y0]; b.row_px.forEach(h => ys.push(ys[ys.length - 1] + h));
     const nc = b.col_px.length, nr = b.row_px.length;
     b.cells.forEach(c => {
-      const x0 = xs[c.c], y0 = ys[c.r];
-      const x1 = xs[Math.min(c.c + c.cs, nc)], y1 = ys[Math.min(c.r + c.rs, nr)];
+      const x0 = px(xs[c.c]), y0 = px(ys[c.r]);
+      const x1 = px(xs[Math.min(c.c + c.cs, nc)]), y1 = px(ys[Math.min(c.r + c.rs, nr)]);
       const [bg, fg, borde] = adaptarColor(c.bg, c.fg, oscuro);
       ctx.fillStyle = bg; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      ctx.strokeStyle = borde; ctx.lineWidth = 1; ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0 - 1, y1 - y0 - 1);
+      ctx.strokeStyle = borde; ctx.lineWidth = linea;
+      ctx.strokeRect(x0 + linea / 2, y0 + linea / 2, x1 - x0 - linea, y1 - y0 - linea);
       if (!c.texto) return;
       ctx.fillStyle = fg;
       ctx.textAlign = c.align === "LEFT" ? "left" : c.align === "RIGHT" ? "right" : "center";
-      const tx = c.align === "LEFT" ? x0 + 5 : c.align === "RIGHT" ? x1 - 5 : (x0 + x1) / 2;
+      const sangria = px(5);
+      const tx = c.align === "LEFT" ? x0 + sangria : c.align === "RIGHT" ? x1 - sangria : Math.round((x0 + x1) / 2);
       // Los rótulos de los recargos son frases largas dentro de una celda
       // combinada: en Sheets se ven en varias líneas, así que aquí también hay
       // que partirlas. Sin esto salía un pedazo del medio recortado y la tabla
       // de "Recargo +5" parecía no tener título.
-      const [lineas, tam] = ajustarTexto(ctx, c, fuente, x1 - x0 - 10, y1 - y0 - 4);
-      const alto = tam * 1.2;
-      let ty = (y0 + y1) / 2 - alto * (lineas.length - 1) / 2;
+      const [lineas, tam] = ajustarTexto(ctx, c, fuente, x1 - x0 - 2 * sangria, y1 - y0 - px(4), k);
+      const altoLinea = tam * 1.2 * k;
+      let ty = (y0 + y1) / 2 - altoLinea * (lineas.length - 1) / 2;
       ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
-      lineas.forEach(l => { ctx.fillText(l, tx, ty); ty += alto; });
+      lineas.forEach(l => { ctx.fillText(l, tx, Math.round(ty)); ty += altoLinea; });
       ctx.restore();
     });
   });

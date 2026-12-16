@@ -196,6 +196,15 @@ button:disabled { opacity: .55; cursor: default; }
    ESCALA_MIN_TABLA en app.js). */
 .marco-tabla { background: var(--card); border-radius: var(--r-xl); padding: 14px; overflow-x: auto; overflow-y: hidden; }
 #canvas-tabla { display: block; margin: 0 auto; }
+/* La tabla de precios usa el ancho libre a los lados de la columna, como
+   Órdenes: en la columna de 720 px se encogía al ~88% y la letra quedaba en
+   unos 8 px. Con este ancho se dibuja más grande (ESCALA_MAX_TABLA en app.js).
+   El 100% es el ancho de la columna, así que en el celular no cambia nada. */
+#vista-tabla { --w: min(1240px, 100vw - 28px); width: var(--w); margin-left: calc((100% - var(--w)) / 2); }
+@media (min-width: 1300px) {
+  /* Con Turnos a la derecha (280 px y 24 de margen), llega justo hasta 24 px antes de él. */
+  #vista-tabla { --w: min(1240px, 100vw - 352px); margin-left: min((100% - var(--w)) / 2, 50vw + 18px - var(--w)); }
+}
 
 /* ============ TURNOS Y COBERTURA ============
    El contenido siempre está visible. En pantallas angostas se apila debajo de
